@@ -15,4 +15,7 @@ docs/
 .env
 
 # Node modules
-node_modules/
+node_modules/.env.*
+!.env.example
+sizes.json
+.forge-snapshots/*.tmp

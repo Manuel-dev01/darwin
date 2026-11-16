@@ -1,16 +1,17 @@
-name: Test Suite
+name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-  # push:
-  # pull_request:
 
 env:
   FOUNDRY_PROFILE: ci
 
 jobs:
-  test:
-    name: Foundry Project
+  foundry:
+    name: Build, format, test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,13 +23,29 @@ jobs:
         with:
           version: stable
 
-      - name: Build
+      - name: Format
+        run: forge fmt --check
+
+      - name: Build with sizes
         run: |
           forge --version
+          forge build --sizes --json > sizes.json
           forge build --sizes
-        id: build
+
+      - name: Contract size gate (EIP-170, 24,576 bytes)
+        run: |
+          python3 - <<'PY'
+          import json
+          sizes = json.load(open("sizes.json"))
+          watched = ["DarwinHook"]
+          bad = [(n, s["runtime_size"]) for n, s in sizes.items() if n in watched and s["runtime_size"] > 24576]
+          for n, s in bad:
+              print(f"::error::{n} runtime size {s} exceeds 24576 bytes")
+          for n in watched:
+              if n in sizes:
+                  print(f"{n}: {sizes[n]['runtime_size']} bytes")
+          raise SystemExit(1 if bad else 0)
+          PY
 
       - name: Test
-        run: |
-          forge test -vvv
-        id: test
+        run: forge test -vvv

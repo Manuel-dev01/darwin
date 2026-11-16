@@ -2,12 +2,43 @@
 bytecode_hash = "none"
 evm_version = "cancun"
 ffi = true
-fs_permissions = [{access = "read-write", path = ".forge-snapshots/"}]
+fs_permissions = [
+    { access = "read-write", path = ".forge-snapshots/" },
+    { access = "read", path = "test/sim/data/" },
+    { access = "read-write", path = "out/" },
+]
 libs = ["lib"]
 out = "out"
 solc_version = "0.8.30"
 src = "src"
 via_ir = false
+optimizer = true
+optimizer_runs = 200
+
+[profile.default.fuzz]
+runs = 256
+
+[profile.default.invariant]
+runs = 512
+depth = 100
+fail_on_revert = false
+
+# CI uses the default settings plus a fixed fuzz seed so failures reproduce.
+[profile.ci]
+fuzz = { runs = 512, seed = "0xda2117" }
+
+# Nightly or pre-submission: 10k invariant runs.
+[profile.deep.invariant]
+runs = 10000
+depth = 100
+fail_on_revert = false
+
+# Replay harness: unbounded gas so a 30-day replay fits in one test.
+[profile.sim]
+gas_limit = "18446744073709551615"
+
+[fmt]
+line_length = 120
 
 [lint]
 exclude_lints = ["screaming-snake-case-immutable", "screaming-snake-case-const"]
