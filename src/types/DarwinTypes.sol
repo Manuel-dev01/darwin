@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {IOracleAdapter} from "../interfaces/IOracleAdapter.sol";
+import {IDarwinStrategy} from "../interfaces/IDarwinStrategy.sol";
+
+/// @notice Lifecycle of a curator sleeve.
+enum SleeveStatus {
+    None,
+    Probation,
+    Live,
+    Retired
+}
+
+/// @notice Epoch phase. Deposits and settlement require `Active`; withdrawals are always allowed.
+enum Phase {
+    Active,
+    Reallocating
+}
+
+/// @notice Per-pool configuration, registered by the owner before the pool is initialized.
+struct PoolConfig {
+    IOracleAdapter oracle; // price source for mark-to-oracle valuation (token1 per token0, raw units)
+    uint32 epochLength; // seconds
+    uint16 maxOracleDevBps; // |pool price - oracle price| gate for deposits and settlement
+    uint16 floorBps; // total exploration budget across sleeves
+    uint64 etaWad; // Hedge learning rate
+    uint32 rhoBps; // reward scale: r~ = clip(r / rho, -1, 1)
+    uint16 capacityMultiple; // k: sleeve capital <= k * curator stake
+    uint8 maxLive;
+    uint8 maxProbation;
+    uint24 initialFee; // initial dynamic LP fee (pips), set in afterInitialize
+}
+
+/// @notice A hook-owned liquidity position. The PoolManager salt is `bytes32(uint256(sleeveId))`.
+struct PositionRef {
+    int24 tickLower;
+    int24 tickUpper;
+    uint128 liquidity;
+}
+
+/// @notice A curator-directed slice of the vault.
+struct Sleeve {
+    address curator;
+    IDarwinStrategy strategy;
+    SleeveStatus status;
+    uint16 perfFeeBps;
+    uint64 weightWad;
+    uint128 stakeShares;
+    uint128 idle0; // claim units attributed to this sleeve, not in a position
+    uint128 idle1;
+    uint128 hodl0; // epoch-start basket
+    uint128 hodl1;
+    uint128 startValue; // epoch-start value in token1 units at the oracle price
+    uint128 hwm;
+    int128 cumAlphaWad;
+    uint32 epochsScored;
+    uint8 strikes;
+    uint8 nPos;
+    PositionRef[2] pos; // base + limit
+}
+
+/// @notice Mutable per-pool state.
+struct PoolState {
+    bool configured;
+    bool initialized;
+    Phase phase;
+    uint8 sleeveCount;
+    uint8 cursor; // reallocation batch cursor
+    uint32 epochIndex;
+    uint64 endsAt;
+    uint128 buffer0; // unallocated claim units
+    uint128 buffer1;
+    uint256 totalShares;
+}
