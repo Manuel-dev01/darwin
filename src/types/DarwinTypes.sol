@@ -30,6 +30,12 @@ struct PoolConfig {
     uint8 maxLive;
     uint8 maxProbation;
     uint24 initialFee; // initial dynamic LP fee (pips), set in afterInitialize
+    // guardrails (enforced by the hook, never trusted to strategies)
+    int24 minWidth; // ticks
+    int24 maxWidth; // ticks (full range is always allowed)
+    int24 maxOffset; // max distance of a range's centre (base) or near edge (limit) from the oracle tick
+    uint32 minRebalanceInterval; // seconds between rebalances of one sleeve
+    uint16 maxValueLossBps; // value conservation: V_after >= V_before * (1 - eps)
 }
 
 /// @notice A hook-owned liquidity position. The PoolManager salt is `bytes32(uint256(sleeveId))`.
@@ -57,6 +63,7 @@ struct Sleeve {
     uint32 epochsScored;
     uint8 strikes;
     uint8 nPos;
+    uint64 lastRebalance;
     PositionRef[2] pos; // base + limit
 }
 
@@ -66,6 +73,8 @@ struct PoolState {
     bool initialized;
     Phase phase;
     uint8 sleeveCount;
+    uint8 liveCount;
+    uint8 probationCount;
     uint8 cursor; // reallocation batch cursor
     uint32 epochIndex;
     uint64 endsAt;

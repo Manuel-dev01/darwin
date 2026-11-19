@@ -74,6 +74,7 @@ abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTr
     /// @dev Unlock router actions.
     uint8 internal constant ACTION_DEPOSIT = 1;
     uint8 internal constant ACTION_WITHDRAW = 2;
+    uint8 internal constant ACTION_REBALANCE = 3;
 
     /*//////////////////////////////////////////////////////////////
                                 HELPERS

@@ -45,7 +45,7 @@ abstract contract DarwinTestBase is BaseTest {
         oracle = new MockOracle(Constants.SQRT_PRICE_1_1);
 
         address hookAddr = address(FLAGS ^ (0x4444 << 144));
-        deployCodeTo("DarwinHook.sol:DarwinHook", abi.encode(poolManager, address(this)), hookAddr);
+        deployCodeTo(_hookArtifact(), abi.encode(poolManager, address(this)), hookAddr);
         hook = DarwinHook(hookAddr);
         vm.label(hookAddr, "DarwinHook");
 
@@ -56,6 +56,11 @@ abstract contract DarwinTestBase is BaseTest {
 
         _fund(alice);
         _fund(bob);
+    }
+
+    /// @dev Integration suites that need ledger shortcuts deploy the harness instead.
+    function _hookArtifact() internal pure virtual returns (string memory) {
+        return "DarwinHook.sol:DarwinHook";
     }
 
     function defaultConfig(IOracleAdapter o) internal pure returns (PoolConfig memory) {
@@ -69,7 +74,12 @@ abstract contract DarwinTestBase is BaseTest {
             capacityMultiple: 20,
             maxLive: 8,
             maxProbation: 4,
-            initialFee: 3000
+            initialFee: 3000,
+            minWidth: 120,
+            maxWidth: 20_000,
+            maxOffset: 1200,
+            minRebalanceInterval: 5 minutes,
+            maxValueLossBps: 50
         });
     }
 
@@ -117,8 +127,14 @@ abstract contract DarwinTestBase is BaseTest {
         assertGe(_claims(c1), l1, "INV-1 token1");
     }
 
+    /// Ledger = buffer + every sleeve's idle claims (positions are held by the PoolManager, not as claims).
     function _ledger() internal view returns (uint256 l0, uint256 l1) {
         l0 = hook.poolState(pid).buffer0;
         l1 = hook.poolState(pid).buffer1;
+        uint8 n = hook.poolState(pid).sleeveCount;
+        for (uint8 i; i < n; ++i) {
+            l0 += hook.sleeve(pid, i).idle0;
+            l1 += hook.sleeve(pid, i).idle1;
+        }
     }
 }

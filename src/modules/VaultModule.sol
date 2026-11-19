@@ -6,16 +6,14 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
-import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
-import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 
 import {DarwinStorage} from "./DarwinStorage.sol";
-import {PoolConfig, PoolState, Sleeve, Phase, PositionRef} from "../types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
 import {ShareMath} from "../libraries/ShareMath.sol";
 import {PriceMath} from "../libraries/PriceMath.sol";
-import {MarkToOracle} from "../libraries/MarkToOracle.sol";
+import {VaultLogic} from "../libraries/VaultLogic.sol";
 
 /// @title VaultModule
 /// @notice ERC-6909 shares over a pool's hook-owned liquidity.
@@ -116,70 +114,16 @@ abstract contract VaultModule is DarwinStorage {
         uint256 out0 = b0;
         uint256 out1 = b1;
 
-        uint8 n = ps.sleeveCount;
-        for (uint8 i; i < n; ++i) {
-            (uint256 u0, uint256 u1) = _withdrawFromSleeve(key, i, shares, supply);
-            out0 += u0;
-            out1 += u1;
-        }
+        (uint256 s0, uint256 s1) =
+            VaultLogic.withdrawFromSleeves(poolManager, key, _sleeves[id], ps.sleeveCount, shares, supply);
+        out0 += s0;
+        out1 += s1;
 
         key.currency0.take(poolManager, to, out0, false);
         key.currency1.take(poolManager, to, out1, false);
         _settleNetWithClaims(key.currency0);
         _settleNetWithClaims(key.currency1);
         return abi.encode(out0, out1);
-    }
-
-    function _withdrawFromSleeve(PoolKey memory key, uint8 sleeveId, uint256 shares, uint256 supply)
-        internal
-        returns (uint256 user0, uint256 user1)
-    {
-        Sleeve storage s = _sleeves[key.toId()][sleeveId];
-        user0 = ShareMath.portion(s.idle0, shares, supply);
-        user1 = ShareMath.portion(s.idle1, shares, supply);
-        uint256 idle0 = s.idle0 - user0;
-        uint256 idle1 = s.idle1 - user1;
-
-        for (uint256 j; j < s.nPos; ++j) {
-            (uint256 u0, uint256 u1, uint256 k0, uint256 k1) =
-                _removeSlice(key, bytes32(uint256(sleeveId)), s.pos[j], shares, supply);
-            user0 += u0;
-            user1 += u1;
-            idle0 += k0;
-            idle1 += k1;
-        }
-        s.idle0 = idle0.toUint128();
-        s.idle1 = idle1.toUint128();
-    }
-
-    /// @dev Removes `shares/(supply+virtual)` of one position.
-    /// @return user0 principal slice + the user's slice of fees (token0)
-    /// @return user1 same for token1
-    /// @return keep0 the fees that stay with the sleeve (token0)
-    /// @return keep1 same for token1
-    function _removeSlice(PoolKey memory key, bytes32 salt, PositionRef storage p, uint256 shares, uint256 supply)
-        internal
-        returns (uint256 user0, uint256 user1, uint256 keep0, uint256 keep1)
-    {
-        uint128 lRemove = uint128(ShareMath.portion(p.liquidity, shares, supply));
-        if (lRemove == 0) return (0, 0, 0, 0);
-        (BalanceDelta callerDelta, BalanceDelta fees) = poolManager.modifyLiquidity(
-            key,
-            ModifyLiquidityParams({
-                tickLower: p.tickLower, tickUpper: p.tickUpper, liquidityDelta: -int256(uint256(lRemove)), salt: salt
-            }),
-            ""
-        );
-        p.liquidity -= lRemove;
-        // callerDelta = principal slice + ALL fees accrued by the position
-        uint256 f0 = uint256(int256(fees.amount0()));
-        uint256 f1 = uint256(int256(fees.amount1()));
-        uint256 uf0 = ShareMath.portion(f0, shares, supply);
-        uint256 uf1 = ShareMath.portion(f1, shares, supply);
-        user0 = uint256(int256(callerDelta.amount0())) - f0 + uf0;
-        user1 = uint256(int256(callerDelta.amount1())) - f1 + uf1;
-        keep0 = f0 - uf0;
-        keep1 = f1 - uf1;
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -191,13 +135,9 @@ abstract contract VaultModule is DarwinStorage {
         PoolState storage ps = _state[id];
         uint256 a0 = ps.buffer0;
         uint256 a1 = ps.buffer1;
-        uint8 n = ps.sleeveCount;
-        for (uint8 i; i < n; ++i) {
-            Sleeve storage s = _sleeves[id][i];
-            (uint256 p0, uint256 p1) = MarkToOracle.positionsAt(sqrtPriceX96, s.pos, s.nPos);
-            a0 += s.idle0 + p0;
-            a1 += s.idle1 + p1;
-        }
+        (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(_sleeves[id], ps.sleeveCount, sqrtPriceX96);
+        a0 += s0;
+        a1 += s1;
         nav = PriceMath.value(a0, a1, sqrtPriceX96);
     }
 

@@ -13,6 +13,7 @@ import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/type
 import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 
 import {VaultModule} from "./modules/VaultModule.sol";
+import {SleeveModule} from "./modules/SleeveModule.sol";
 import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
 
 /// @title DarwinHook
@@ -20,7 +21,7 @@ import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
 /// @dev Hook flags 0x38C0: beforeInitialize, afterInitialize, beforeAddLiquidity, beforeSwap, afterSwap.
 ///      The pool is hook-exclusive: every external add reverts, and `noSelfCall` lets the hook's own adds through,
 ///      so the hook is the only liquidity owner and positions are attributed per sleeve by salt.
-contract DarwinHook is VaultModule, IUnlockCallback {
+contract DarwinHook is VaultModule, SleeveModule, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using LPFeeLibrary for uint24;
 
@@ -67,6 +68,8 @@ contract DarwinHook is VaultModule, IUnlockCallback {
             address(cfg.oracle) == address(0) || cfg.epochLength == 0 || cfg.maxOracleDevBps == 0
                 || cfg.maxOracleDevBps > 10_000 || cfg.floorBps > 10_000 || cfg.initialFee > LPFeeLibrary.MAX_LP_FEE
                 || cfg.maxLive == 0 || cfg.maxLive > 8 || cfg.maxProbation > 4 || cfg.capacityMultiple == 0
+                || cfg.minWidth < key.tickSpacing || cfg.maxWidth < cfg.minWidth || cfg.maxOffset <= 0
+                || cfg.maxValueLossBps > 10_000
         ) revert InvalidConfig();
         _config[id] = cfg;
         _keys[id] = key;
@@ -138,6 +141,10 @@ contract DarwinHook is VaultModule, IUnlockCallback {
             return "";
         }
         if (action == ACTION_WITHDRAW) return _unlockWithdraw(payload);
+        if (action == ACTION_REBALANCE) {
+            _unlockRebalance(payload);
+            return "";
+        }
         revert UnknownAction();
     }
 }
