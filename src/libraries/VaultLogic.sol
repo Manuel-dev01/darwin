@@ -3,6 +3,7 @@ pragma solidity ^0.8.26;
 
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
@@ -10,6 +11,7 @@ import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 import {Sleeve, PositionRef} from "../types/DarwinTypes.sol";
 import {ShareMath} from "./ShareMath.sol";
 import {MarkToOracle} from "./MarkToOracle.sol";
+import {PriceMath} from "./PriceMath.sol";
 
 /// @title VaultLogic
 /// @notice External (linked) library for the per-sleeve parts of withdrawal and valuation.
@@ -59,18 +61,32 @@ library VaultLogic {
         s.idle1 = idle1.toUint128();
     }
 
-    /// @notice Token totals across sleeves (idle + position principal at `sqrtPriceX96`).
-    function sleevesAt(mapping(uint8 => Sleeve) storage sleeves, uint8 n, uint160 sqrtPriceX96)
-        public
-        view
-        returns (uint256 a0, uint256 a1)
-    {
+    /// @notice Token totals across sleeves at `sqrtPriceX96`: idle + position principal + uncollected fees.
+    /// @dev Runs by delegatecall, so `address(this)` is the hook, the owner of every position.
+    function sleevesAt(
+        IPoolManager pm,
+        PoolId id,
+        mapping(uint8 => Sleeve) storage sleeves,
+        uint8 n,
+        uint160 sqrtPriceX96
+    ) public view returns (uint256 a0, uint256 a1) {
         for (uint8 i; i < n; ++i) {
-            Sleeve storage s = sleeves[i];
-            (uint256 p0, uint256 p1) = MarkToOracle.positionsAt(sqrtPriceX96, s.pos, s.nPos);
-            a0 += s.idle0 + p0;
-            a1 += s.idle1 + p1;
+            (uint256 s0, uint256 s1) = MarkToOracle.sleeveAt(pm, id, address(this), i, sqrtPriceX96, sleeves[i]);
+            a0 += s0;
+            a1 += s1;
         }
+    }
+
+    /// @notice One sleeve's holdings at `sqrtPriceX96` (idle + principal + uncollected fees) and their value.
+    function sleeveValueAt(
+        IPoolManager pm,
+        PoolId id,
+        mapping(uint8 => Sleeve) storage sleeves,
+        uint8 sleeveId,
+        uint160 sqrtPriceX96
+    ) public view returns (uint256 value, uint256 a0, uint256 a1) {
+        (a0, a1) = MarkToOracle.sleeveAt(pm, id, address(this), sleeveId, sqrtPriceX96, sleeves[sleeveId]);
+        value = PriceMath.value(a0, a1, sqrtPriceX96);
     }
 
     function _removeSlice(

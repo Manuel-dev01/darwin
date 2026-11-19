@@ -130,15 +130,25 @@ abstract contract VaultModule is DarwinStorage {
                                 VIEWS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Vault NAV in token1 raw units at `sqrtPriceX96`: buffer + every sleeve's idle claims + positions.
+    /// @notice Vault NAV in token1 raw units at `sqrtPriceX96`: buffer + every sleeve's idle claims, position principal
+    ///         (composition at `sqrtPriceX96`, not the pool price) and uncollected fees.
     function navAt(PoolId id, uint160 sqrtPriceX96) public view returns (uint256 nav) {
         PoolState storage ps = _state[id];
         uint256 a0 = ps.buffer0;
         uint256 a1 = ps.buffer1;
-        (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(_sleeves[id], ps.sleeveCount, sqrtPriceX96);
+        (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(poolManager, id, _sleeves[id], ps.sleeveCount, sqrtPriceX96);
         a0 += s0;
         a1 += s1;
         nav = PriceMath.value(a0, a1, sqrtPriceX96);
+    }
+
+    /// @notice One sleeve's value at `sqrtPriceX96` (the score basis): idle + principal + uncollected fees.
+    function sleeveValueAt(PoolId id, uint8 sleeveId, uint160 sqrtPriceX96)
+        external
+        view
+        returns (uint256 value, uint256 amount0, uint256 amount1)
+    {
+        return VaultLogic.sleeveValueAt(poolManager, id, _sleeves[id], sleeveId, sqrtPriceX96);
     }
 
     function poolState(PoolId id) external view returns (PoolState memory) {

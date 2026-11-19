@@ -19,6 +19,7 @@ additional_compiler_profiles = [{ name = "hook-ir", via_ir = true, optimizer_run
 compilation_restrictions = [
     { paths = "src/DarwinHook.sol", via_ir = true },
     { paths = "src/libraries/*Logic.sol", via_ir = true },
+    { paths = "src/libraries/HedgeAllocator.sol", via_ir = true },
     { paths = "test/utils/mocks/DarwinHookHarness.sol", via_ir = true },
 ]
 
