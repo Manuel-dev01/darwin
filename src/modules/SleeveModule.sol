@@ -11,7 +11,6 @@ import {DarwinStorage} from "./DarwinStorage.sol";
 import {PoolConfig, PoolState, Sleeve, SleeveStatus, Phase, PositionRef} from "../types/DarwinTypes.sol";
 import {IDarwinStrategy} from "../interfaces/IDarwinStrategy.sol";
 import {Guardrails} from "../libraries/Guardrails.sol";
-import {PriceMath} from "../libraries/PriceMath.sol";
 import {SleeveLogic} from "../libraries/SleeveLogic.sol";
 
 /// @title SleeveModule
@@ -132,9 +131,7 @@ abstract contract SleeveModule is DarwinStorage {
             revert RateLimited();
         }
 
-        uint160 sqrtOracle = cfg.oracle.sqrtPriceX96();
-        (uint160 sqrtPool, int24 poolTick,,) = poolManager.getSlot0(id);
-        PriceMath.checkDeviation(sqrtPool, sqrtOracle, cfg.maxOracleDevBps);
+        (uint160 sqrtOracle, int24 poolTick) = _gate(id, false);
         int24 oracleTick = TickMath.getTickAtSqrtPrice(sqrtOracle);
 
         IDarwinStrategy.RangeProposal memory r = SleeveLogic.proposeChecked(
@@ -149,6 +146,7 @@ abstract contract SleeveModule is DarwinStorage {
 
         s.lastRebalance = uint64(block.timestamp);
         poolManager.unlock(abi.encode(ACTION_REBALANCE, abi.encode(key, sleeveId, r, sqrtOracle)));
+        _sentinelUpdate(id, false);
         emit SleeveRebalanced(id, sleeveId, r, s.pos[0].liquidity, s.nPos > 1 ? s.pos[1].liquidity : 0);
     }
 

@@ -1,0 +1,140 @@
+# Darwin architecture
+
+Darwin is a single Uniswap v4 hook that runs a tournament of liquidity curators inside one pool. This document
+describes the contracts as built, how value moves between them, and the safety properties each part relies on.
+
+## The picture
+
+```mermaid
+flowchart LR
+    subgraph Users
+        LP[Depositors]
+        CUR[Curators<br/>strategy contracts, EOAs, AI agents]
+        TR[Traders]
+    end
+
+    subgraph Unichain["Unichain Sepolia"]
+        PM[(PoolManager<br/>ERC-6909 claims)]
+        subgraph HOOK["DarwinHook (one address, flags 0x38C0)"]
+            V[VaultModule<br/>shares, deposit, in-kind withdraw]
+            S[SleeveModule<br/>register, guarded rebalance]
+            E[EpochModule<br/>settle, reallocate]
+            T[Tape<br/>TWAP, sigma, sentinel]
+        end
+        OR[ChainlinkOracleAdapter]
+        ST[Strategies<br/>Passive, VolBand, Momentum,<br/>MeanRevert, Signed EIP-712]
+        RX[DarwinCallbackReceiver]
+        LENS[DarwinLens]
+    end
+
+    subgraph Lasna["Reactive Lasna"]
+        RSC[DarwinReactive RSC]
+    end
+    CL[(Chainlink ETH/USD<br/>Ethereum Sepolia)]
+
+    LP -- ERC-20 in / out --> V
+    TR -- swaps --> PM
+    PM -- beforeSwap / afterSwap --> T
+    V & S & E -- one unlock, claims net-settle --> PM
+    S -- 100k-gas staticcall --> ST
+    ST -. reads tape .-> T
+    CUR -- deploy / sign --> ST
+    V & E -- price --> OR
+    T -- EpochDue, SleeveOutOfRange --> RSC
+    CL -- AnswerUpdated --> RSC
+    RSC -- callbacks --> RX
+    RX -- settle / reallocate / rebalance --> E & S
+    LENS -. typed views .-> HOOK
+```
+
+## Contracts
+
+| Contract | Role |
+|---|---|
+| `DarwinHook` | The hook. Owns every position in its pool and every claim balance. Composes the modules below. |
+| `modules/VaultModule` | ERC-6909 vault shares (`id = uint256(poolId)`). Oracle-priced deposits; pro-rata, in-kind withdrawals that never read the oracle. |
+| `modules/SleeveModule` | Curator registration (stake locked in shares) and permissionless, rate-limited, guard-railed rebalances. |
+| `modules/EpochModule` | `settleEpoch` (poke, score, allocate) and `reallocate` (batched, cursor-driven capital moves). |
+| `libraries/Tape` | Per-block ring buffer of `(tickCumulative, varianceCumulative)` plus a one-slot boundary sentinel. |
+| `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `TapeLogic`, `LensLogic`, and `HedgeAllocator`. |
+| `periphery/DarwinLens` | Typed struct getters (pool state, config, sleeves) for front ends and scripts. |
+| `oracle/ChainlinkOracleAdapter` | Two-feed Chainlink adapter: per-feed staleness, decimals read at deploy, L2 sequencer check. It reverts `StaleOracle` instead of returning a bad price. |
+| `strategies/*` | Five curator strategies. Each is a pure proposal function `proposeRanges(poolId, oracleTick, poolTick, tickSpacing)`. |
+| `reactive/DarwinReactive` | Reactive Smart Contract on Lasna. It subscribes to the hook's automation events and to Chainlink `AnswerUpdated`. |
+| `reactive/DarwinCallbackReceiver` | Destination contract on Unichain. It wraps every hook call in `try/catch`, because the hook gates itself. |
+
+## Hook callbacks
+
+| Callback | What it does |
+|---|---|
+| `beforeInitialize` | Requires a dynamic-fee pool and a configuration registered by the owner. |
+| `afterInitialize` | Seeds the tape, opens epoch 0, and sets the initial dynamic LP fee. |
+| `beforeAddLiquidity` | Always reverts. The hook's own adds skip it (`noSelfCall`), so the pool is hook-exclusive and every position belongs to a sleeve. |
+| `beforeSwap` | Writes at most one tape observation per block: the pre-swap tick. No delta, no fee override. |
+| `afterSwap` | (1) If the epoch is overdue, emits `EpochDue` (or re-emits the reallocation cursor), rate-limited to one nudge per 15 minutes. (2) Reads the sentinel slot. Only when the tick has left the bracket of live range boundaries does it emit `SleeveOutOfRange` for the sleeves that left range, then recompute the bracket. |
+
+## Accounting model
+
+- **Exact claim units.** Every token the vault holds is an ERC-6909 claim on the PoolManager. Each is attributed to
+  exactly one place: the pool buffer, a sleeve's idle balance, or a sleeve's positions.
+- **Claims-only.** ERC-20 transfers happen only on `deposit` and `withdraw`. Settlement, reallocation and rebalancing
+  run inside a single `unlock`, and each currency is net-settled once, with one claim mint or burn.
+- **Salted positions.** A sleeve's positions use `salt = sleeveId`. The PoolManager therefore attributes fees to each
+  curator exactly, even when two sleeves hold the same range.
+- **Shares.** Shares are minted at oracle value against NAV, with a virtual offset (1e6 shares : 1 wei) against
+  donation and inflation attacks. Every rounding step favours the vault.
+- **Exits.** A withdrawal burns shares first, then takes the pro-rata slice of the buffer and of every sleeve (idle
+  balances and liquidity) in kind. It never reads the oracle, so a stale or broken feed cannot trap funds.
+
+## Epoch lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: afterInitialize (epoch 0, genesis)
+    Active --> Reallocating: settleEpoch<br/>(epoch over, fresh oracle, spot + TWAP gate)
+    Reallocating --> Reallocating: reallocate(maxSteps)<br/>cursor < 2n
+    Reallocating --> Active: last step<br/>snapshot HODL baskets, epoch += 1
+```
+
+1. **Settle.** Pokes every position to collect fees, then scores each live sleeve:
+   `r = (V1 − H1) / V0`, where `V1` is the sleeve's value at the oracle price now, `H1` is its epoch-start basket at
+   the same price, and `V0` is its epoch-start value. Pool-price manipulation therefore cannot move a score.
+2. **Allocate.** A Hedge (multiplicative-weights) update over clipped returns, with an exploration floor and capacity
+   caps (a staked sleeve may hold at most `k ×` the value of its stake).
+3. **Reallocate.** `2n` steps. Steps `[0, n)` release value from over-target sleeves into the buffer. Steps `[n, 2n)`
+   fund under-target sleeves and re-place them at their strategy's guard-railed ranges. Capital moves are ledger
+   entries; only liquidity adds and removes touch the PoolManager.
+
+A strategy that reverts, runs out of its 100k gas budget, or proposes an out-of-bounds range is skipped and earns a
+strike. It can never block settlement.
+
+## The tape
+
+- **Observation.** `beforeSwap` writes the tick that held since the previous write:
+  `tickCumulative += tick · Δt` and `varCumulative += (tick − lastTick)²`. Same-block swaps cost one SLOAD.
+  The ring holds 1024 observations.
+- **Views.** `twapTick(poolId, window)` and `sigmaTicks(poolId, window)` implement `IDarwinTape`. They carry no
+  reentrancy lock, because strategies read them from inside the hook's own guarded strategy call.
+- **Gate.** Deposits and settlement require both the spot price and the 5-minute TWAP to be within
+  `maxOracleDevBps` of the oracle. The spot check stops a one-block push. The TWAP check catches an oracle that is
+  fresh but lagging the market. Rebalances and reallocation use the spot check only, so they can follow an oracle
+  move at once.
+- **Sentinel.** One slot holds `[lower, upper)`: the nearest live range boundaries around the current tick. Swaps that
+  stay inside pay one SLOAD. Crossing it triggers the cold path, which announces the sleeves whose base range the
+  tick just left. Each exit is announced once, and a move back into range is not announced.
+
+## Safety rails
+
+| Threat | Rail |
+|---|---|
+| A curator's strategy is malicious or broken | Called by `staticcall` with 100k gas and a 128-byte return copy. Every output is checked by the hook's guardrails: alignment, width bounds, base containing the oracle tick within `maxOffset`, a one-sided limit, and value conservation within ε at the oracle price. |
+| Pool-price manipulation | Mark-to-oracle valuation, plus the spot and TWAP gates on deposits and settlement. Rebalances are spot-gated, and liquidity changes include no swap legs to sandwich. |
+| Oracle failure | Deposits, settlement and rebalances revert on a stale price. Withdrawals never read the oracle. |
+| Rounding extraction | Virtual-offset shares, floor rounding toward the vault, and repeated tiny-withdrawal fuzzing. |
+| A keeper callback fails | Every entrypoint is permissionless and gates itself. `afterSwap` re-nudges overdue work every 15 minutes. |
+| Reentrancy | A transient-storage reentrancy guard on every permissionless state-changing entrypoint. PoolManager callbacks are `onlyPoolManager`. |
+
+## Size budget
+
+DarwinHook is compiled with via-IR (per-file `compilation_restrictions`) and pushes the heavy lifting into linked
+libraries. Check the budget with `forge build --sizes`. The hook must stay under 24,576 bytes.

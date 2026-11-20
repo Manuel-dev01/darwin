@@ -14,6 +14,8 @@ import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.so
 
 import {PoolConfig, PoolState, Sleeve} from "../types/DarwinTypes.sol";
 import {IDarwinEvents} from "../interfaces/IDarwinEvents.sol";
+import {Tape} from "../libraries/Tape.sol";
+import {TapeLogic} from "../libraries/TapeLogic.sol";
 
 /// @title DarwinStorage
 /// @notice State, errors, events and settlement helpers shared by every Darwin module.
@@ -71,6 +73,8 @@ abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTr
     mapping(PoolId => PoolState) internal _state;
     mapping(PoolId => PoolKey) internal _keys;
     mapping(PoolId => mapping(uint8 => Sleeve)) internal _sleeves;
+    mapping(PoolId => Tape.State) internal _tape;
+    mapping(PoolId => Tape.Sentinel) internal _sentinel;
 
     /// @dev Unlock router actions.
     uint8 internal constant ACTION_DEPOSIT = 1;
@@ -93,6 +97,16 @@ abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTr
         net = poolManager.currencyDelta(address(this), currency);
         if (net < 0) currency.settle(poolManager, address(this), uint256(-net), true);
         else if (net > 0) currency.take(poolManager, address(this), uint256(net), true);
+    }
+
+    /// @dev Recompute the range sentinel; with `announce`, first emit `SleeveOutOfRange` for sleeves that left range.
+    function _sentinelUpdate(PoolId id, bool announce) internal {
+        TapeLogic.sentinel(poolManager, id, _sentinel[id], _sleeves[id], _state[id].sleeveCount, announce);
+    }
+
+    /// @dev Fresh oracle and spot within the deviation band; `withTwap` also gates the TWAP (deposits, settlement).
+    function _gate(PoolId id, bool withTwap) internal view returns (uint160 sqrtOracle, int24 poolTick) {
+        return TapeLogic.gate(poolManager, id, _config[id], _tape[id], withTwap);
     }
 
     /// @dev Solady defaults to transient storage only on mainnet; Unichain supports EIP-1153.

@@ -79,7 +79,7 @@ struct PoolState {
     uint8 cursor; // reallocation batch cursor
     uint32 epochIndex;
     uint64 endsAt;
-    bool dueEmitted; // EpochDue already emitted for the current epoch
+    uint64 nudgedAt; // last keeper nudge (EpochDue / ReallocationStep re-emit) for the current epoch; 0 = none
     uint160 settleSqrtPriceX96; // oracle price snapshot taken by settleEpoch, used for this epoch's targets
     uint128 buffer0; // unallocated claim units
     uint128 buffer1;

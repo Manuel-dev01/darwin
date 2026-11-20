@@ -286,6 +286,6 @@ contract EpochTest is DarwinTestBase {
     }
 
     function _psDue() internal view returns (bool) {
-        return lens.poolState(pid).dueEmitted;
+        return lens.poolState(pid).nudgedAt != 0;
     }
 }

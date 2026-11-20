@@ -9,7 +9,7 @@ Darwin is a Uniswap v4 hook. Several curators each run a hook-owned liquidity "s
 - **Claims-only.** Reallocation uses ERC-6909 claims only. ERC-20 tokens move only on deposit and withdraw.
 - **Automation.** A Reactive Network contract drives the epochs.
 
-**Status:** under active development for the UHI11 Hookathon. Full documentation, architecture, test matrix and deployed addresses land here as the build progresses.
+**Status:** under active development for the UHI11 Hookathon. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the contracts fit together; the test matrix and deployed addresses land here as the build progresses.
 
 ## Build and test
 

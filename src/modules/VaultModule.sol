@@ -32,7 +32,8 @@ abstract contract VaultModule is DarwinStorage {
     //////////////////////////////////////////////////////////////*/
 
     /// @notice Deposit any mix of token0 and token1. Shares are priced at the oracle against current NAV.
-    /// @dev Requires an Active phase, a fresh oracle and the pool price within `maxOracleDevBps` of the oracle.
+    /// @dev Requires an Active phase, a fresh oracle, and both the spot price and the 5-minute TWAP within
+    ///      `maxOracleDevBps` of the oracle.
     function deposit(PoolKey calldata key, uint256 amount0, uint256 amount1, uint256 minShares, address to)
         external
         nonReentrant
@@ -44,9 +45,7 @@ abstract contract VaultModule is DarwinStorage {
         if (ps.phase != Phase.Active) revert NotActive();
         if (amount0 == 0 && amount1 == 0) revert ZeroAmount();
 
-        uint160 sqrtOracle = _config[id].oracle.sqrtPriceX96(); // reverts if stale
-        (uint160 sqrtPool,,,) = poolManager.getSlot0(id);
-        PriceMath.checkDeviation(sqrtPool, sqrtOracle, _config[id].maxOracleDevBps);
+        (uint160 sqrtOracle,) = _gate(id, true); // reverts if the oracle is stale or spot/TWAP deviate
 
         uint256 nav = navAt(id, sqrtOracle);
         uint256 value = PriceMath.value(amount0, amount1, sqrtOracle);

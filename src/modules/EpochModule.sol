@@ -9,7 +9,6 @@ import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {DarwinStorage} from "./DarwinStorage.sol";
 import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
 import {EpochLogic} from "../libraries/EpochLogic.sol";
-import {PriceMath} from "../libraries/PriceMath.sol";
 
 /// @title EpochModule
 /// @notice The epoch engine. `settleEpoch` pokes every position, scores each sleeve mark-to-oracle against its own
@@ -40,7 +39,7 @@ abstract contract EpochModule is DarwinStorage {
         if (!ps.initialized) revert PoolNotInitialized();
         if (ps.phase != Phase.Active) revert NotActive();
         if (ps.epochIndex != 0 && block.timestamp < ps.endsAt) revert EpochNotOver();
-        uint160 sqrtOracle = _oracleChecked(id);
+        (uint160 sqrtOracle,) = _gate(id, true);
 
         poolManager.unlock(abi.encode(ACTION_SETTLE, abi.encode(key)));
 
@@ -49,6 +48,7 @@ abstract contract EpochModule is DarwinStorage {
         ps.settleSqrtPriceX96 = sqrtOracle;
         ps.phase = Phase.Reallocating;
         ps.cursor = 0;
+        ps.nudgedAt = uint64(block.timestamp); // the receiver reallocates right away; nudge only if that stalls
         emit EpochSettled(id, ps.epochIndex, ids, w, r, nav);
     }
 
@@ -58,7 +58,7 @@ abstract contract EpochModule is DarwinStorage {
         PoolId id = key.toId();
         PoolState storage ps = _state[id];
         if (ps.phase != Phase.Reallocating) revert NotReallocating();
-        uint160 sqrtOracle = _oracleChecked(id);
+        (uint160 sqrtOracle,) = _gate(id, false);
 
         uint256 total = uint256(ps.sleeveCount) * 2;
         uint256 from = ps.cursor;
@@ -66,6 +66,7 @@ abstract contract EpochModule is DarwinStorage {
         if (to > total) to = total;
         if (to > from) {
             poolManager.unlock(abi.encode(ACTION_REALLOCATE, abi.encode(key, from, to, sqrtOracle)));
+            _sentinelUpdate(id, false);
         }
         ps.cursor = uint8(to);
         uint32 index = ps.epochIndex;
@@ -74,7 +75,7 @@ abstract contract EpochModule is DarwinStorage {
             ps.epochIndex = index + 1;
             ps.endsAt = uint64(block.timestamp) + _config[id].epochLength;
             ps.phase = Phase.Active;
-            ps.dueEmitted = false;
+            ps.nudgedAt = 0;
             ps.cursor = 0;
             done = true;
         }
@@ -97,13 +98,5 @@ abstract contract EpochModule is DarwinStorage {
         EpochLogic.steps(poolManager, key, id, _state[id], _config[id], _sleeves[id], from, to, sqrtOracle, sqrtPool);
         _settleNetWithClaims(key.currency0);
         _settleNetWithClaims(key.currency1);
-    }
-
-    /// @dev Fresh oracle (reverts if stale) and the pool price within the deviation band.
-    function _oracleChecked(PoolId id) internal view returns (uint160 sqrtOracle) {
-        PoolConfig storage cfg = _config[id];
-        sqrtOracle = cfg.oracle.sqrtPriceX96();
-        (uint160 sqrtPool,,,) = poolManager.getSlot0(id);
-        PriceMath.checkDeviation(sqrtPool, sqrtOracle, cfg.maxOracleDevBps);
     }
 }

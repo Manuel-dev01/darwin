@@ -8,6 +8,7 @@ import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
@@ -16,15 +17,23 @@ import {VaultModule} from "./modules/VaultModule.sol";
 import {SleeveModule} from "./modules/SleeveModule.sol";
 import {EpochModule} from "./modules/EpochModule.sol";
 import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
+import {IDarwinTape} from "./interfaces/IDarwinTape.sol";
+import {Tape} from "./libraries/Tape.sol";
+import {TapeLogic} from "./libraries/TapeLogic.sol";
 
 /// @title DarwinHook
 /// @notice Curators compete on the same tape; the pool keeps score; capital follows proven skill.
 /// @dev Hook flags 0x38C0: beforeInitialize, afterInitialize, beforeAddLiquidity, beforeSwap, afterSwap.
 ///      The pool is hook-exclusive: every external add reverts, and `noSelfCall` lets the hook's own adds through,
 ///      so the hook is the only liquidity owner and positions are attributed per sleeve by salt.
-contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback {
+contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback, IDarwinTape {
     using PoolIdLibrary for PoolKey;
     using LPFeeLibrary for uint24;
+    using StateLibrary for IPoolManager;
+
+    /// @notice While an epoch is overdue (or its reallocation unfinished), afterSwap re-nudges the keeper this often,
+    ///         so one failed callback (stale oracle, TWAP gate) can't stall the engine.
+    uint64 internal constant NUDGE_RETRY = 15 minutes;
 
     constructor(IPoolManager _poolManager, address _owner) BaseHook(_poolManager) {
         _initializeOwner(_owner);
@@ -90,9 +99,10 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback {
         return this.beforeInitialize.selector;
     }
 
-    function _afterInitialize(address, PoolKey calldata key, uint160, int24) internal override returns (bytes4) {
+    function _afterInitialize(address, PoolKey calldata key, uint160, int24 tick) internal override returns (bytes4) {
         PoolId id = key.toId();
         PoolState storage ps = _state[id];
+        Tape.initialize(_tape[id], uint32(block.timestamp), tick);
         ps.initialized = true;
         ps.phase = Phase.Active;
         ps.endsAt = uint64(block.timestamp) + _config[id].epochLength;
@@ -110,17 +120,22 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback {
         revert NotDarwin();
     }
 
-    /// @dev The tape observation lands here (D8). No delta, no fee override.
-    function _beforeSwap(address, PoolKey calldata, SwapParams calldata, bytes calldata)
+    /// @dev One tape observation per block: the pre-swap tick (a no-op SLOAD for later swaps in the same block).
+    ///      No delta, no fee override.
+    function _beforeSwap(address, PoolKey calldata key, SwapParams calldata, bytes calldata)
         internal
-        pure
         override
         returns (bytes4, BeforeSwapDelta, uint24)
     {
+        PoolId id = key.toId();
+        (, int24 tick,,) = poolManager.getSlot0(id);
+        Tape.write(_tape[id], uint32(block.timestamp), tick);
         return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
     }
 
-    /// @dev Emits `EpochDue` once per epoch for the keeper (one slot read). The range sentinel lands here (D8).
+    /// @dev Two O(1) checks for the keeper. (1) Epoch overdue: emit `EpochDue` (Active) or re-emit the reallocation
+    ///      cursor (Reallocating), at most once per `NUDGE_RETRY`. (2) Range sentinel: one slot read; only when the
+    ///      tick has left the bracket of live boundaries does the cold path run (emit `SleeveOutOfRange`, recompute).
     function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
         internal
         override
@@ -128,11 +143,30 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback {
     {
         PoolId id = key.toId();
         PoolState storage ps = _state[id];
-        if (!ps.dueEmitted && ps.phase == Phase.Active && block.timestamp >= ps.endsAt) {
-            ps.dueEmitted = true;
-            emit EpochDue(id, ps.epochIndex);
+        if (block.timestamp >= ps.endsAt && (ps.nudgedAt == 0 || block.timestamp >= ps.nudgedAt + NUDGE_RETRY)) {
+            ps.nudgedAt = uint64(block.timestamp);
+            if (ps.phase == Phase.Active) emit EpochDue(id, ps.epochIndex);
+            else emit ReallocationStep(id, ps.epochIndex, ps.cursor, false);
         }
+        (, int24 tick,,) = poolManager.getSlot0(id);
+        if (Tape.crossed(_sentinel[id], tick)) _sentinelUpdate(id, true);
         return (this.afterSwap.selector, 0);
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                 TAPE
+    //////////////////////////////////////////////////////////////*/
+
+    /// @inheritdoc IDarwinTape
+    /// @dev Deliberately not `nonReentrant`: strategies read it from inside the hook's guarded staticcall.
+    function twapTick(PoolId poolId, uint32 window) external view returns (int24) {
+        return int24(int256(TapeLogic.read(poolManager, poolId, _tape[poolId], window, false)));
+    }
+
+    /// @inheritdoc IDarwinTape
+    /// @dev Deliberately not `nonReentrant` (see `twapTick`).
+    function sigmaTicks(PoolId poolId, uint32 window) external view returns (uint256) {
+        return TapeLogic.read(poolManager, poolId, _tape[poolId], window, true);
     }
 
     /*//////////////////////////////////////////////////////////////
