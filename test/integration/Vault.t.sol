@@ -19,10 +19,10 @@ contract VaultTest is DarwinTestBase {
         // price 1:1 -> value = 40e18
         assertEq(s, 40e18 * ShareMath.VIRTUAL_SHARES);
         assertEq(_shares(alice), s);
-        assertEq(hook.poolState(pid).totalShares, s);
-        assertEq(hook.totalSupply(hook.shareId(pid)), s);
-        assertEq(hook.poolState(pid).buffer0, 10e18);
-        assertEq(hook.poolState(pid).buffer1, 30e18);
+        assertEq(lens.poolState(pid).totalShares, s);
+        assertEq(lens.totalSupply(pid), s);
+        assertEq(lens.poolState(pid).buffer0, 10e18);
+        assertEq(lens.poolState(pid).buffer1, 30e18);
         assertEq(_claims(c0), 10e18);
         assertEq(_claims(c1), 30e18);
     }
@@ -46,7 +46,7 @@ contract VaultTest is DarwinTestBase {
         assertEq(_bal(c1, alice), b1 - a1 + o1);
         // the dust stays in the vault, fully backed by claims
         assertEq(_shares(alice), 0);
-        assertEq(hook.poolState(pid).totalShares, 0);
+        assertEq(lens.poolState(pid).totalShares, 0);
         assertEq(_claims(c0), a0 - o0);
         assertEq(_claims(c1), a1 - o1);
         _assertClaimSolvency();

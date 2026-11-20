@@ -81,8 +81,8 @@ contract EpochTest is DarwinTestBase {
     }
 
     function _assertMirror() internal view {
-        for (uint8 i; i < hook.poolState(pid).sleeveCount; ++i) {
-            Sleeve memory s = hook.sleeve(pid, i);
+        for (uint8 i; i < lens.poolState(pid).sleeveCount; ++i) {
+            Sleeve memory s = lens.sleeve(pid, i);
             for (uint256 j; j < s.nPos; ++j) {
                 (uint128 l,,) = poolManager.getPositionInfo(
                     pid, address(hook), s.pos[j].tickLower, s.pos[j].tickUpper, bytes32(uint256(i))
@@ -93,8 +93,8 @@ contract EpochTest is DarwinTestBase {
     }
 
     function _sumWeights() internal view returns (uint256 sum) {
-        for (uint8 i; i < hook.poolState(pid).sleeveCount; ++i) {
-            sum += hook.sleeve(pid, i).weightWad;
+        for (uint8 i; i < lens.poolState(pid).sleeveCount; ++i) {
+            sum += lens.sleeve(pid, i).weightWad;
         }
     }
 
@@ -115,7 +115,7 @@ contract EpochTest is DarwinTestBase {
         uint256 g = gasleft();
         hook.settleEpoch(key); // genesis settle: any time
         uint256 gasSettle0 = g - gasleft();
-        assertEq(uint8(hook.poolState(pid).phase), uint8(Phase.Reallocating));
+        assertEq(uint8(lens.poolState(pid).phase), uint8(Phase.Reallocating));
         g = gasleft();
         bool done = hook.reallocate(key, 6);
         uint256 gasRealloc = g - gasleft();
@@ -132,7 +132,7 @@ contract EpochTest is DarwinTestBase {
         for (uint8 i; i < 3; ++i) {
             (uint256 v,,) = hook.sleeveValueAt(pid, i, oracle.price());
             assertApproxEqRel(v, nav / 3, 0.002e18);
-            assertGt(hook.sleeve(pid, i).startValue, 0);
+            assertGt(lens.sleeve(pid, i).startValue, 0);
         }
         assertEq(_sumWeights(), 1e18);
         _assertClaimsExact();
@@ -175,8 +175,8 @@ contract EpochTest is DarwinTestBase {
         _churn(20);
         vm.warp(block.timestamp + 1 hours);
         hook.settleEpoch(key);
-        Sleeve memory p = hook.sleeve(pid, sP);
-        Sleeve memory n = hook.sleeve(pid, sN);
+        Sleeve memory p = lens.sleeve(pid, sP);
+        Sleeve memory n = lens.sleeve(pid, sN);
         assertGt(n.cumAlphaWad, p.cumAlphaWad, "narrow beats passive on alpha");
         assertGt(n.weightWad, p.weightWad, "capital follows skill");
         assertEq(n.epochsScored, 2);
@@ -241,7 +241,7 @@ contract EpochTest is DarwinTestBase {
         narrow.setMode(MockStrategy.Mode.Revert);
         hook.settleEpoch(key);
         while (!hook.reallocate(key, 6)) {}
-        Sleeve memory n = hook.sleeve(pid, sN);
+        Sleeve memory n = lens.sleeve(pid, sN);
         assertGe(n.strikes, 1, "strike recorded");
         assertEq(n.nPos, 0, "no positions placed");
         assertGt(uint256(n.idle0) + n.idle1, 0, "capital kept as idle claims");
@@ -253,7 +253,7 @@ contract EpochTest is DarwinTestBase {
         vm.prank(alice);
         uint8 id = hook.registerSleeve(key, narrow, 500, stake);
         _settleAndReallocate(8);
-        Sleeve memory s = hook.sleeve(pid, id);
+        Sleeve memory s = lens.sleeve(pid, id);
         assertEq(uint8(s.status), uint8(SleeveStatus.Probation));
         assertEq(uint256(s.idle0) + s.idle1, 0);
         assertEq(s.nPos, 0);
@@ -281,11 +281,11 @@ contract EpochTest is DarwinTestBase {
     }
 
     function _ps() internal view returns (PoolStateView memory v) {
-        v.epochIndex = hook.poolState(pid).epochIndex;
-        v.phase = hook.poolState(pid).phase;
+        v.epochIndex = lens.poolState(pid).epochIndex;
+        v.phase = lens.poolState(pid).phase;
     }
 
     function _psDue() internal view returns (bool) {
-        return hook.poolState(pid).dueEmitted;
+        return lens.poolState(pid).dueEmitted;
     }
 }

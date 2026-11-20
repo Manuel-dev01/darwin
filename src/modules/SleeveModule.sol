@@ -196,8 +196,4 @@ abstract contract SleeveModule is DarwinStorage {
             })
         );
     }
-
-    function sleeve(PoolId id, uint8 sleeveId) external view returns (Sleeve memory) {
-        return _sleeves[id][sleeveId];
-    }
 }

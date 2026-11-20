@@ -14,6 +14,7 @@ import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
 import {ShareMath} from "../libraries/ShareMath.sol";
 import {PriceMath} from "../libraries/PriceMath.sol";
 import {VaultLogic} from "../libraries/VaultLogic.sol";
+import {LensLogic} from "../libraries/LensLogic.sol";
 
 /// @title VaultModule
 /// @notice ERC-6909 shares over a pool's hook-owned liquidity.
@@ -151,15 +152,20 @@ abstract contract VaultModule is DarwinStorage {
         return VaultLogic.sleeveValueAt(poolManager, id, _sleeves[id], sleeveId, sqrtPriceX96);
     }
 
-    function poolState(PoolId id) external view returns (PoolState memory) {
-        return _state[id];
+    /// @notice Raw struct reads for `DarwinLens` (0 = PoolState, 1 = PoolConfig, 2 = Sleeve), ABI-encoded.
+    function lensData(PoolId id, uint8 what, uint8 sleeveId) external view returns (bytes memory) {
+        if (what == LensLogic.POOL_STATE) return LensLogic.encodeState(_state[id]);
+        if (what == LensLogic.POOL_CONFIG) return LensLogic.encodeConfig(_config[id]);
+        return LensLogic.encodeSleeve(_sleeves[id][sleeveId]);
     }
 
-    function poolConfig(PoolId id) external view returns (PoolConfig memory) {
-        return _config[id];
+    /// @notice Number of sleeves ever registered in a pool (ids 0 .. n-1).
+    function sleeveCount(PoolId id) external view returns (uint8) {
+        return _state[id].sleeveCount;
     }
 
-    function totalSupply(uint256 id) external view returns (uint256) {
-        return _state[PoolId.wrap(bytes32(id))].totalShares;
+    /// @notice A sleeve's status as uint8 (0 None, 1 Probation, 2 Live, 3 Retired).
+    function sleeveStatus(PoolId id, uint8 sleeveId) external view returns (uint8) {
+        return uint8(_sleeves[id][sleeveId].status);
     }
 }

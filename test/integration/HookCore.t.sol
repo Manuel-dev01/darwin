@@ -30,9 +30,9 @@ contract HookCoreTest is DarwinTestBase {
     function test_afterInitializeSetsDynamicFee() public view {
         (,,, uint24 lpFee) = poolManager.getSlot0(pid);
         assertEq(lpFee, 3000);
-        assertTrue(hook.poolState(pid).initialized);
-        assertEq(uint8(hook.poolState(pid).phase), uint8(Phase.Active));
-        assertEq(hook.poolState(pid).endsAt, block.timestamp + 1 hours);
+        assertTrue(lens.poolState(pid).initialized);
+        assertEq(uint8(lens.poolState(pid).phase), uint8(Phase.Active));
+        assertEq(lens.poolState(pid).endsAt, block.timestamp + 1 hours);
     }
 
     function test_initializeUnconfiguredPoolReverts() public {

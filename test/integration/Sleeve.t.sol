@@ -76,7 +76,7 @@ contract SleeveTest is DarwinTestBase {
 
     /// INV-2 (position mirror): internal PositionRefs equal the PoolManager's positions.
     function _assertMirror(uint8 sid) internal view {
-        Sleeve memory s = hook.sleeve(pid, sid);
+        Sleeve memory s = lens.sleeve(pid, sid);
         for (uint256 j; j < s.nPos; ++j) {
             (uint128 l,,) = poolManager.getPositionInfo(
                 pid, address(hook), s.pos[j].tickLower, s.pos[j].tickUpper, bytes32(uint256(sid))
@@ -100,12 +100,12 @@ contract SleeveTest is DarwinTestBase {
         uint256 stake = _shares(alice) / 10;
         vm.prank(alice);
         uint8 id = hook.registerSleeve(key, strat, 1500, uint128(stake));
-        Sleeve memory s = hook.sleeve(pid, id);
+        Sleeve memory s = lens.sleeve(pid, id);
         assertEq(uint8(s.status), uint8(SleeveStatus.Probation));
         assertEq(s.curator, alice);
         assertEq(s.stakeShares, stake);
         assertEq(hook.balanceOf(address(hook), hook.shareId(pid)), stake);
-        assertEq(hook.poolState(pid).probationCount, 1);
+        assertEq(lens.poolState(pid).probationCount, 1);
     }
 
     function test_registerRejectsHighPerfFee() public {
@@ -168,7 +168,7 @@ contract SleeveTest is DarwinTestBase {
         h.harnessFundSleeve(key, id, 100e18, 40e18);
         hook.rebalanceSleeve(key, id);
 
-        Sleeve memory s = hook.sleeve(pid, id);
+        Sleeve memory s = lens.sleeve(pid, id);
         assertEq(s.nPos, 2);
         assertEq(s.pos[0].tickLower, -600);
         assertEq(s.pos[1].tickLower, 60);
@@ -287,7 +287,7 @@ contract SleeveTest is DarwinTestBase {
         uint8 id = _funded(strat, 10e18);
         strat.set(TickMath.minUsableTick(60), TickMath.maxUsableTick(60), 0, 0);
         hook.rebalanceSleeve(key, id);
-        assertGt(hook.sleeve(pid, id).pos[0].liquidity, 0);
+        assertGt(lens.sleeve(pid, id).pos[0].liquidity, 0);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -340,8 +340,8 @@ contract SleeveTest is DarwinTestBase {
         uint8 b = _funded(strat, 300e18);
         hook.rebalanceSleeve(key, a);
         hook.rebalanceSleeve(key, b);
-        uint128 la = hook.sleeve(pid, a).pos[0].liquidity;
-        uint128 lb = hook.sleeve(pid, b).pos[0].liquidity;
+        uint128 la = lens.sleeve(pid, a).pos[0].liquidity;
+        uint128 lb = lens.sleeve(pid, b).pos[0].liquidity;
         assertApproxEqRel(uint256(lb), uint256(la) * 3, 1e12); // ~3x liquidity
 
         for (uint256 i; i < 6; ++i) {
@@ -369,13 +369,13 @@ contract SleeveTest is DarwinTestBase {
         assertLt(_absDiff(fb1 * la, fa1 * lb), uint256(la) + lb);
 
         // collecting through a rebalance credits each sleeve's idle with exactly its own fees
-        uint256 idleA0 = hook.sleeve(pid, a).idle0;
+        uint256 idleA0 = lens.sleeve(pid, a).idle0;
         vm.warp(block.timestamp + 10 minutes);
         (uint160 sp,,,) = poolManager.getSlot0(pid);
         (uint256 pa0,) = MarkToOracle.amountsAt(sp, -600, 600, la);
         strat.set(-1200, 1200, 0, 0); // move out so the whole position (principal + fees) is collected
         hook.rebalanceSleeve(key, a);
-        Sleeve memory sa = hook.sleeve(pid, a);
+        Sleeve memory sa = lens.sleeve(pid, a);
         (uint256 now0,) = MarkToOracle.amountsAt(sp, sa.pos[0].tickLower, sa.pos[0].tickUpper, sa.pos[0].liquidity);
         // idle_before + principal + own fees - redeployed (rounded up by the PM) == idle_after, within rounding
         assertApproxEqAbs(idleA0 + pa0 + fa0, sa.idle0 + now0, 4);
@@ -394,9 +394,9 @@ contract SleeveTest is DarwinTestBase {
             _swap(i % 2 == 0, 4e18 + i * 1e18);
         }
 
-        uint256 supply = hook.poolState(pid).totalShares;
+        uint256 supply = lens.poolState(pid).totalShares;
         uint256 shares = _shares(alice) / 2;
-        Sleeve memory s = hook.sleeve(pid, id);
+        Sleeve memory s = lens.sleeve(pid, id);
         uint128 l = s.pos[0].liquidity;
         (uint256 fg0, uint256 fg1) = poolManager.getFeeGrowthInside(pid, -600, 600);
         (, uint256 last0, uint256 last1) =
@@ -407,9 +407,9 @@ contract SleeveTest is DarwinTestBase {
         (uint160 sp,,,) = poolManager.getSlot0(pid);
         (uint256 p0, uint256 p1) = MarkToOracle.amountsAt(sp, -600, 600, lRemove);
 
-        uint256 e0 = ShareMath.portion(hook.poolState(pid).buffer0, shares, supply)
+        uint256 e0 = ShareMath.portion(lens.poolState(pid).buffer0, shares, supply)
             + ShareMath.portion(s.idle0, shares, supply) + p0 + ShareMath.portion(f0, shares, supply);
-        uint256 e1 = ShareMath.portion(hook.poolState(pid).buffer1, shares, supply)
+        uint256 e1 = ShareMath.portion(lens.poolState(pid).buffer1, shares, supply)
             + ShareMath.portion(s.idle1, shares, supply) + p1 + ShareMath.portion(f1, shares, supply);
         uint256 idleAfter0 =
             s.idle0 - ShareMath.portion(s.idle0, shares, supply) + f0 - ShareMath.portion(f0, shares, supply);
@@ -419,7 +419,7 @@ contract SleeveTest is DarwinTestBase {
         (uint256 o0, uint256 o1) = _withdraw(alice, shares);
         assertEq(o0, e0, "token0 out");
         assertEq(o1, e1, "token1 out");
-        Sleeve memory s2 = hook.sleeve(pid, id);
+        Sleeve memory s2 = lens.sleeve(pid, id);
         assertEq(s2.idle0, idleAfter0, "sleeve keeps the remaining fees (0)");
         assertEq(s2.idle1, idleAfter1, "sleeve keeps the remaining fees (1)");
         assertEq(s2.pos[0].liquidity, l - lRemove);
@@ -440,7 +440,7 @@ contract SleeveTest is DarwinTestBase {
         _deposit(bob, 10e18, 10e18);
         _withdraw(alice, _shares(alice));
         _withdraw(bob, _shares(bob));
-        assertEq(hook.poolState(pid).totalShares, 0);
+        assertEq(lens.poolState(pid).totalShares, 0);
         _assertClaimsExact();
         _assertMirror(a);
         _assertMirror(b);
@@ -462,7 +462,7 @@ contract SleeveTest is DarwinTestBase {
     function test_valueConservationAllowsSmallLoss() public {
         uint8 id = _lossySetup(50);
         hook.rebalanceSleeve(_k2, id);
-        Sleeve memory s = hook.sleeve(_k2.toId(), id);
+        Sleeve memory s = lens.sleeve(_k2.toId(), id);
         uint160 so = TickMath.getSqrtPriceAtTick(45);
         (uint256 p0, uint256 p1) =
             MarkToOracle.amountsAt(so, s.pos[0].tickLower, s.pos[0].tickUpper, s.pos[0].liquidity);

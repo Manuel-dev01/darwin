@@ -70,7 +70,7 @@ contract MarkToOracleTest is DarwinTestBase {
 
     /// Independent reference: v4-core's test LiquidityAmounts at the oracle price, plus fees from raw fee growth.
     function _reference(uint8 sid, uint160 sp) internal view returns (uint256 v, uint256 fees0, uint256 fees1) {
-        Sleeve memory s = hook.sleeve(pid, sid);
+        Sleeve memory s = lens.sleeve(pid, sid);
         uint256 a0 = s.idle0;
         uint256 a1 = s.idle1;
         for (uint256 i; i < s.nPos; ++i) {
@@ -183,7 +183,7 @@ contract MarkToOracleTest is DarwinTestBase {
     function _navReference(uint160 sp) internal view returns (uint256) {
         (uint256 a,,) = _reference(sFull, sp);
         (uint256 b,,) = _reference(sNarrow, sp);
-        return a + b + PriceMath.value(hook.poolState(pid).buffer0, hook.poolState(pid).buffer1, sp);
+        return a + b + PriceMath.value(lens.poolState(pid).buffer0, lens.poolState(pid).buffer1, sp);
     }
 
     function _poolPrice() internal view returns (uint160 sp) {

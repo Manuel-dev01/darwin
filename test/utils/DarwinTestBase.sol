@@ -16,6 +16,7 @@ import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 import {BaseTest} from "./BaseTest.sol";
 import {MockOracle} from "./mocks/MockOracle.sol";
 import {DarwinHook} from "../../src/DarwinHook.sol";
+import {DarwinLens} from "../../src/periphery/DarwinLens.sol";
 import {PoolConfig} from "../../src/types/DarwinTypes.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
 
@@ -30,6 +31,7 @@ abstract contract DarwinTestBase is BaseTest {
     bytes32 internal constant ERC20_TRANSFER = keccak256("Transfer(address,address,uint256)");
 
     DarwinHook internal hook;
+    DarwinLens internal lens;
     MockOracle internal oracle;
     Currency internal c0;
     Currency internal c1;
@@ -47,6 +49,7 @@ abstract contract DarwinTestBase is BaseTest {
         address hookAddr = address(FLAGS ^ (0x4444 << 144));
         deployCodeTo(_hookArtifact(), abi.encode(poolManager, address(this)), hookAddr);
         hook = DarwinHook(hookAddr);
+        lens = new DarwinLens(hookAddr);
         vm.label(hookAddr, "DarwinHook");
 
         key = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(hookAddr));
@@ -129,12 +132,12 @@ abstract contract DarwinTestBase is BaseTest {
 
     /// Ledger = buffer + every sleeve's idle claims (positions are held by the PoolManager, not as claims).
     function _ledger() internal view returns (uint256 l0, uint256 l1) {
-        l0 = hook.poolState(pid).buffer0;
-        l1 = hook.poolState(pid).buffer1;
-        uint8 n = hook.poolState(pid).sleeveCount;
+        l0 = lens.poolState(pid).buffer0;
+        l1 = lens.poolState(pid).buffer1;
+        uint8 n = lens.poolState(pid).sleeveCount;
         for (uint8 i; i < n; ++i) {
-            l0 += hook.sleeve(pid, i).idle0;
-            l1 += hook.sleeve(pid, i).idle1;
+            l0 += lens.sleeve(pid, i).idle0;
+            l1 += lens.sleeve(pid, i).idle1;
         }
     }
 }
