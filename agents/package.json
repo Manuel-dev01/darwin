@@ -1,0 +1,26 @@
+{
+  "name": "darwin-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Off-chain agents for Darwin: a testnet flow-bot and an EIP-712 range curator.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "flow": "tsx src/flow-bot.ts",
+    "curator": "tsx src/curator-bot.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "viem": "2.57.13"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0"
+  }
+}
