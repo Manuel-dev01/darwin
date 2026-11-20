@@ -1,0 +1,43 @@
+{
+  "description": "EIP-712 test vector for SignedRangeStrategy.submit; pinned by test_vector in SignedRangeStrategy.t.sol",
+  "domain": {
+    "name": "Darwin SignedRangeStrategy",
+    "version": "1",
+    "chainId": 1301,
+    "verifyingContract": "0x0000000000000000000000000000000000Da2117"
+  },
+  "types": {
+    "RangeUpdate": [
+      { "name": "poolId", "type": "bytes32" },
+      { "name": "baseLower", "type": "int24" },
+      { "name": "baseUpper", "type": "int24" },
+      { "name": "limitLower", "type": "int24" },
+      { "name": "limitUpper", "type": "int24" },
+      { "name": "nonce", "type": "uint64" },
+      { "name": "validUntil", "type": "uint64" }
+    ]
+  },
+  "primaryType": "RangeUpdate",
+  "message": {
+    "poolId": "0x0000000000000000000000000000000000000000000000000000000000000001",
+    "baseLower": -600,
+    "baseUpper": 600,
+    "limitLower": 60,
+    "limitUpper": 660,
+    "nonce": 1,
+    "validUntil": 2000000000
+  },
+  "signerPrivateKey": "0x00000000000000000000000000000000000000000000000000000000000a11ce",
+  "signer": "0xe05fcC23807536bEe418f142D19fa0d21BB0cfF7",
+  "fallbackHalfWidth": 600,
+  "typeHash": "0x4750917ed301049c654a91b8c68a4c3a88aa7f9117af7253aa49b0ba23372383",
+  "structHash": "0x0fbb1ffe98e9a20ac1fd02b81b767acf76dcc4d16ad28103a187977cda5f68d8",
+  "domainSeparator": "0xd9c31d926420105de7831938b9d1696a1e39c13819938be5da2f7819725e5ba0",
+  "digest": "0x7efdee0c61a5555b462326c4a65e0d8cc52268ad9a5ea5bd5463e0a70286431f",
+  "signature": {
+    "r": "0x76414d1ffd05441ba2ef1bf4b218ba0c8da7cc293c999acfd929bd8f28b01aa6",
+    "s": "0x4b5174949cb24ec4fb3174cb878fa4f785e1878e1d49a150eac9f524fbb3b73c",
+    "v": 27,
+    "serialized": "0x76414d1ffd05441ba2ef1bf4b218ba0c8da7cc293c999acfd929bd8f28b01aa64b5174949cb24ec4fb3174cb878fa4f785e1878e1d49a150eac9f524fbb3b73c1b"
+  }
+}
