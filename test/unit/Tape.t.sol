@@ -26,6 +26,14 @@ contract TapeHarness {
         g -= gasleft();
     }
 
+    /// @dev The second write in one call: storage is warm regardless of how the test runner treats call boundaries.
+    function writeGasWarm(uint32 t, int24 tick) external returns (uint256 g) {
+        Tape.write(tape, t, tick);
+        g = gasleft();
+        Tape.write(tape, t, tick);
+        g -= gasleft();
+    }
+
     function prewarm(uint256 from, uint256 to) external {
         Tape.prewarm(tape, from, to);
     }
@@ -71,6 +79,14 @@ contract TapeHarness {
     }
 
     function crossedGas(int24 tick) external view returns (bool c, uint256 g) {
+        g = gasleft();
+        c = Tape.crossed(sentinel, tick);
+        g -= gasleft();
+    }
+
+    /// @dev The second check in one call (warm slot).
+    function crossedGasWarm(int24 tick) external view returns (bool c, uint256 g) {
+        Tape.crossed(sentinel, tick);
         g = gasleft();
         c = Tape.crossed(sentinel, tick);
         g -= gasleft();
@@ -568,14 +584,14 @@ contract TapeTest is Test {
         // same-timestamp no-op, cold and warm
         vm.cool(address(h));
         uint256 gNoopCold = h.writeGas(T0 + 3, 40);
-        uint256 gNoopWarm = h.writeGas(T0 + 3, 40);
+        uint256 gNoopWarm = h.writeGasWarm(T0 + 3, 40);
 
         // sentinel check, cold and warm
         h.set(-600, 600);
         vm.cool(address(h));
         (bool c, uint256 gCrossCold) = h.crossedGas(700);
         assertTrue(c);
-        (, uint256 gCrossWarm) = h.crossedGas(0);
+        (, uint256 gCrossWarm) = h.crossedGasWarm(0);
 
         console2.log("write, new block, fresh slot (cold):", gFresh);
         console2.log("write, new block, warm ring slot (cold):", gCold);
