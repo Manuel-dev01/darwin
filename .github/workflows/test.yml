@@ -49,3 +49,22 @@ jobs:
 
       - name: Test
         run: forge test -vvv
+
+  invariants:
+    name: Invariant gate (INV-1...9, 512 x 100)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FOUNDRY_PROFILE: default
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+
+      - name: Invariants and the Bunni-class tiny-withdrawal fuzz
+        run: forge test --match-path "test/invariant/*" -vv

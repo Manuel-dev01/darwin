@@ -31,8 +31,14 @@ abstract contract VaultModule is DarwinStorage {
                                 DEPOSIT
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Deposit any mix of token0 and token1. Shares are priced at the oracle against current NAV.
-    /// @dev Requires an Active phase, a fresh oracle, and both the spot price and the 5-minute TWAP within
+    /// @notice Deposit any mix of token0 and token1, valued at the oracle. Shares are priced against the payout NAV:
+    ///         what the vault would hand out on withdrawal right now (positions at the pool-price composition), also
+    ///         valued at the oracle.
+    /// @dev Pricing against mark-to-oracle composition instead would leak value: an LP position's value is concave in
+    ///      price, so the pool-price basket is worth at least as much at the oracle as the oracle-price basket, and a
+    ///      same-block deposit + in-kind withdrawal would pocket the gap whenever pool and oracle differ. The payout NAV
+    ///      is never below mark-to-oracle NAV, so this only ever favours the vault (INV-5).
+    ///      Requires an Active phase, a fresh oracle, and both the spot price and the 5-minute TWAP within
     ///      `maxOracleDevBps` of the oracle.
     function deposit(PoolKey calldata key, uint256 amount0, uint256 amount1, uint256 minShares, address to)
         external
@@ -47,7 +53,8 @@ abstract contract VaultModule is DarwinStorage {
 
         (uint160 sqrtOracle,) = _gate(id, true); // reverts if the oracle is stale or spot/TWAP deviate
 
-        uint256 nav = navAt(id, sqrtOracle);
+        (uint160 sqrtPool,,,) = poolManager.getSlot0(id);
+        uint256 nav = _nav(id, sqrtPool, sqrtOracle);
         uint256 value = PriceMath.value(amount0, amount1, sqrtOracle);
         shares = ShareMath.sharesForValue(value, ps.totalShares, nav);
         if (shares == 0) revert ZeroAmount();
@@ -132,14 +139,15 @@ abstract contract VaultModule is DarwinStorage {
 
     /// @notice Vault NAV in token1 raw units at `sqrtPriceX96`: buffer + every sleeve's idle claims, position principal
     ///         (composition at `sqrtPriceX96`, not the pool price) and uncollected fees.
-    function navAt(PoolId id, uint160 sqrtPriceX96) public view returns (uint256 nav) {
+    function navAt(PoolId id, uint160 sqrtPriceX96) external view returns (uint256) {
+        return _nav(id, sqrtPriceX96, sqrtPriceX96);
+    }
+
+    /// @dev Holdings with positions at `sqrtComposition`, valued at `sqrtValue`.
+    function _nav(PoolId id, uint160 sqrtComposition, uint160 sqrtValue) internal view returns (uint256) {
         PoolState storage ps = _state[id];
-        uint256 a0 = ps.buffer0;
-        uint256 a1 = ps.buffer1;
-        (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(poolManager, id, _sleeves[id], ps.sleeveCount, sqrtPriceX96);
-        a0 += s0;
-        a1 += s1;
-        nav = PriceMath.value(a0, a1, sqrtPriceX96);
+        (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(poolManager, id, _sleeves[id], ps.sleeveCount, sqrtComposition);
+        return PriceMath.value(ps.buffer0 + s0, ps.buffer1 + s1, sqrtValue);
     }
 
     /// @notice One sleeve's value at `sqrtPriceX96` (the score basis): idle + principal + uncollected fees.

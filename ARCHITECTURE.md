@@ -81,8 +81,11 @@ flowchart LR
   run inside a single `unlock`, and each currency is net-settled once, with one claim mint or burn.
 - **Salted positions.** A sleeve's positions use `salt = sleeveId`. The PoolManager therefore attributes fees to each
   curator exactly, even when two sleeves hold the same range.
-- **Shares.** Shares are minted at oracle value against NAV, with a virtual offset (1e6 shares : 1 wei) against
-  donation and inflation attacks. Every rounding step favours the vault.
+- **Shares.** A deposit is valued at the oracle. It is priced against the *payout NAV*: what the vault would hand out
+  on withdrawal right now (positions at the pool-price composition), also valued at the oracle. LP value is concave
+  in price, so this is never below mark-to-oracle NAV. Pricing against mark-to-oracle NAV instead would let a
+  same-block deposit and withdrawal pocket the gap whenever pool and oracle differ inside the gate. A virtual offset
+  (1e6 shares : 1 wei) guards against donation and inflation attacks. Every rounding step favours the vault.
 - **Exits.** A withdrawal burns shares first, then takes the pro-rata slice of the buffer and of every sleeve (idle
   balances and liquidity) in kind. It never reads the oracle, so a stale or broken feed cannot trap funds.
 
@@ -133,6 +136,28 @@ strike. It can never block settlement.
 | Rounding extraction | Virtual-offset shares, floor rounding toward the vault, and repeated tiny-withdrawal fuzzing. |
 | A keeper callback fails | Every entrypoint is permissionless and gates itself. `afterSwap` re-nudges overdue work every 15 minutes. |
 | Reentrancy | A transient-storage reentrancy guard on every permissionless state-changing entrypoint. PoolManager callbacks are `onlyPoolManager`. |
+
+## Invariants
+
+`test/invariant/` drives random sequences of deposits, pro-rata and dust withdrawals, round trips, swaps near and far
+from the oracle, oracle moves, time, strategy changes, rebalances, outside-LP attempts and keeper-driven epochs. It
+checks after every call:
+
+| | Property |
+|---|---|
+| INV-1 | Claim solvency: the hook's ERC-6909 balance covers buffer + every idle ledger |
+| INV-2 | Position mirror: every recorded position equals the PoolManager's, at the sleeve's salt |
+| INV-3 | Share conservation; a reallocation never loses NAV beyond per-position rounding |
+| INV-4 | Weights: normalised over live sleeves, passive expert > 0, floors and capacity caps hold at settlement |
+| INV-5 | No free lunch: a same-block deposit + withdraw returns no more value than it put in |
+| INV-6 | Withdraw fairness: no token paid above its pro-rata slice (beyond 1 wei per position) |
+| INV-7 | Rebalances lose at most `maxValueLossBps` at the oracle price |
+| INV-8 | Exclusivity: active liquidity is exactly the hook's in-range positions; outside adds revert |
+| INV-9 | Epochs move forward, settle once each, and an Active pool has no reallocation in flight |
+
+`TinyWithdraw.t.sol` is the Bunni-class case: 10,000 dust withdrawals and deposits against live positions with
+accrued fees. It checks that value per share never falls, the attacker never profits, the honest LP is made whole,
+and claims match the ledger exactly.
 
 ## Size budget
 

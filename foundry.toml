@@ -31,9 +31,11 @@ runs = 512
 depth = 100
 fail_on_revert = false
 
-# CI uses the default settings plus a fixed fuzz seed so failures reproduce.
+# CI uses the default settings plus a fixed fuzz seed so failures reproduce. The per-push invariant pass is 128 x 100;
+# the full 512 x 100 gate runs as its own CI job under the default profile.
 [profile.ci]
 fuzz = { runs = 512, seed = "0xda2117" }
+invariant = { runs = 128, depth = 100, fail_on_revert = false }
 
 # Nightly or pre-submission: 10k invariant runs.
 [profile.deep.invariant]

@@ -15,6 +15,7 @@ import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
 import {MockStrategy} from "../utils/mocks/MockStrategy.sol";
 import {EpochModule} from "../../src/modules/EpochModule.sol";
+import {PriceMath} from "../../src/libraries/PriceMath.sol";
 import {DarwinStorage} from "../../src/modules/DarwinStorage.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
 import {IDarwinEvents} from "../../src/interfaces/IDarwinEvents.sol";
@@ -267,6 +268,37 @@ contract EpochTest is DarwinTestBase {
         uint256 afterNav = hook.navAt(pid, sp);
         assertLe(afterNav, before);
         assertLe(before - afterNav, 10, "at most a few wei of rounding per position");
+    }
+
+    /// INV-5 regression (found by the invariant suite): with the pool off the oracle inside the gate, a same-block
+    /// deposit + withdraw used to pocket the concavity gap between the pool-price basket and the oracle-price
+    /// basket. Shares are now priced on the payout NAV, so the round trip returns no more than it put in.
+    function test_roundTripOffOracleHasNoFreeLunch() public {
+        _settleAndReallocate(6);
+        oracle.set(TickMath.getSqrtPriceAtTick(-45)); // pool stays at tick 0: 45 bps off, inside the 50 bps gate
+        vm.warp(block.timestamp + 10 minutes);
+        uint160 p = oracle.price();
+        (uint160 sqrtPool,,,) = poolManager.getSlot0(pid);
+        // the gap exists: what the vault would pay out is worth more at the oracle than mark-to-oracle NAV says
+        assertGt(_payoutAt(sqrtPool, p), hook.navAt(pid, p) + 1e14, "no concavity gap to exploit");
+
+        uint256 in0 = 1000e18;
+        uint256 in1 = 1000e18;
+        uint256 minted = _deposit(bob, in0, in1);
+        (uint256 o0, uint256 o1) = _withdraw(bob, minted);
+        assertLe(PriceMath.value(o0, o1, p), PriceMath.value(in0, in1, p), "round trip profited");
+        _assertClaimsExact();
+    }
+
+    function _payoutAt(uint160 sqrtPool, uint160 p) internal view returns (uint256) {
+        uint256 t0 = lens.poolState(pid).buffer0;
+        uint256 t1 = lens.poolState(pid).buffer1;
+        for (uint8 i; i < lens.poolState(pid).sleeveCount; ++i) {
+            (, uint256 s0, uint256 s1) = hook.sleeveValueAt(pid, i, sqrtPool);
+            t0 += s0;
+            t1 += s1;
+        }
+        return PriceMath.value(t0, t1, p);
     }
 
     function test_registerSleeveRequiresStake() public {
