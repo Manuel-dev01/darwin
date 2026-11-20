@@ -13,11 +13,12 @@ import {Ownable} from "solady/auth/Ownable.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 
 import {PoolConfig, PoolState, Sleeve} from "../types/DarwinTypes.sol";
+import {IDarwinEvents} from "../interfaces/IDarwinEvents.sol";
 
 /// @title DarwinStorage
 /// @notice State, errors, events and settlement helpers shared by every Darwin module.
 /// @dev All modules inherit this, so the hook is the single owner of every position and every claim balance.
-abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTransient {
+abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTransient, IDarwinEvents {
     using CurrencySettler for Currency;
     using TransientStateLibrary for IPoolManager;
 
@@ -75,6 +76,8 @@ abstract contract DarwinStorage is BaseHook, ERC6909, Ownable, ReentrancyGuardTr
     uint8 internal constant ACTION_DEPOSIT = 1;
     uint8 internal constant ACTION_WITHDRAW = 2;
     uint8 internal constant ACTION_REBALANCE = 3;
+    uint8 internal constant ACTION_SETTLE = 4;
+    uint8 internal constant ACTION_REALLOCATE = 5;
 
     /*//////////////////////////////////////////////////////////////
                                 HELPERS

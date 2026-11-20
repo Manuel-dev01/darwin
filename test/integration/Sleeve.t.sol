@@ -111,13 +111,13 @@ contract SleeveTest is DarwinTestBase {
     function test_registerRejectsHighPerfFee() public {
         vm.prank(alice);
         vm.expectRevert(SleeveModule.PerfFeeTooHigh.selector);
-        hook.registerSleeve(key, strat, 2001, 0);
+        hook.registerSleeve(key, strat, 2001, 1e6);
     }
 
     function test_registerRejectsNonContractStrategy() public {
         vm.prank(alice);
         vm.expectRevert(SleeveLogic.StrategyFailed.selector);
-        hook.registerSleeve(key, MockStrategy(address(0xdead)), 100, 0);
+        hook.registerSleeve(key, MockStrategy(address(0xdead)), 100, 1e6);
     }
 
     function test_registerRejectsStakeAboveBalance() public {
@@ -129,11 +129,11 @@ contract SleeveTest is DarwinTestBase {
     function test_probationCapEnforced() public {
         for (uint256 i; i < 4; ++i) {
             vm.prank(alice);
-            hook.registerSleeve(key, strat, 100, 0);
+            hook.registerSleeve(key, strat, 100, 1e6);
         }
         vm.prank(alice);
         vm.expectRevert(SleeveModule.TooManySleeves.selector);
-        hook.registerSleeve(key, strat, 100, 0);
+        hook.registerSleeve(key, strat, 100, 1e6);
     }
 
     function test_genesisOnlyOwner() public {
@@ -211,7 +211,7 @@ contract SleeveTest is DarwinTestBase {
 
     function test_rebalanceRequiresLiveSleeve() public {
         vm.prank(alice);
-        uint8 id = hook.registerSleeve(key, strat, 100, 0);
+        uint8 id = hook.registerSleeve(key, strat, 100, 1e6);
         vm.expectRevert(SleeveModule.NotLive.selector);
         hook.rebalanceSleeve(key, id);
     }

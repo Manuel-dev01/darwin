@@ -64,6 +64,7 @@ struct Sleeve {
     uint8 strikes;
     uint8 nPos;
     uint64 lastRebalance;
+    uint128 targetValue; // reallocation target (token1 units at the settle price), set by settleEpoch
     PositionRef[2] pos; // base + limit
 }
 
@@ -78,6 +79,8 @@ struct PoolState {
     uint8 cursor; // reallocation batch cursor
     uint32 epochIndex;
     uint64 endsAt;
+    bool dueEmitted; // EpochDue already emitted for the current epoch
+    uint160 settleSqrtPriceX96; // oracle price snapshot taken by settleEpoch, used for this epoch's targets
     uint128 buffer0; // unallocated claim units
     uint128 buffer1;
     uint256 totalShares;

@@ -14,6 +14,7 @@ import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/Pool
 
 import {VaultModule} from "./modules/VaultModule.sol";
 import {SleeveModule} from "./modules/SleeveModule.sol";
+import {EpochModule} from "./modules/EpochModule.sol";
 import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
 
 /// @title DarwinHook
@@ -21,7 +22,7 @@ import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
 /// @dev Hook flags 0x38C0: beforeInitialize, afterInitialize, beforeAddLiquidity, beforeSwap, afterSwap.
 ///      The pool is hook-exclusive: every external add reverts, and `noSelfCall` lets the hook's own adds through,
 ///      so the hook is the only liquidity owner and positions are attributed per sleeve by salt.
-contract DarwinHook is VaultModule, SleeveModule, IUnlockCallback {
+contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback {
     using PoolIdLibrary for PoolKey;
     using LPFeeLibrary for uint24;
 
@@ -119,13 +120,18 @@ contract DarwinHook is VaultModule, SleeveModule, IUnlockCallback {
         return (this.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
     }
 
-    /// @dev The out-of-range sentinel lands here (D8).
-    function _afterSwap(address, PoolKey calldata, SwapParams calldata, BalanceDelta, bytes calldata)
+    /// @dev Emits `EpochDue` once per epoch for the keeper (one slot read). The range sentinel lands here (D8).
+    function _afterSwap(address, PoolKey calldata key, SwapParams calldata, BalanceDelta, bytes calldata)
         internal
-        pure
         override
         returns (bytes4, int128)
     {
+        PoolId id = key.toId();
+        PoolState storage ps = _state[id];
+        if (!ps.dueEmitted && ps.phase == Phase.Active && block.timestamp >= ps.endsAt) {
+            ps.dueEmitted = true;
+            emit EpochDue(id, ps.epochIndex);
+        }
         return (this.afterSwap.selector, 0);
     }
 
@@ -143,6 +149,14 @@ contract DarwinHook is VaultModule, SleeveModule, IUnlockCallback {
         if (action == ACTION_WITHDRAW) return _unlockWithdraw(payload);
         if (action == ACTION_REBALANCE) {
             _unlockRebalance(payload);
+            return "";
+        }
+        if (action == ACTION_REALLOCATE) {
+            _unlockReallocate(payload);
+            return "";
+        }
+        if (action == ACTION_SETTLE) {
+            _unlockSettle(payload);
             return "";
         }
         revert UnknownAction();

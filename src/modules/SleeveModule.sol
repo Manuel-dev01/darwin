@@ -31,6 +31,7 @@ abstract contract SleeveModule is DarwinStorage {
     error PerfFeeTooHigh();
     error NotGenesis();
     error UnknownSleeve();
+    error ZeroStake();
 
     event SleeveRegistered(
         PoolId indexed poolId,
@@ -62,6 +63,7 @@ abstract contract SleeveModule is DarwinStorage {
         PoolState storage ps = _state[id];
         if (!ps.initialized) revert PoolNotInitialized();
         if (ps.probationCount >= _config[id].maxProbation) revert TooManySleeves();
+        if (stakeShares == 0) revert ZeroStake();
         ps.probationCount++;
         sleeveId = _register(id, msg.sender, strategy, perfFeeBps, stakeShares, SleeveStatus.Probation);
     }
@@ -173,6 +175,27 @@ abstract contract SleeveModule is DarwinStorage {
     /*//////////////////////////////////////////////////////////////
                                  VIEWS
     //////////////////////////////////////////////////////////////*/
+
+    /// @notice A sleeve's strategy proposal at `sqrtOracle`, after every guardrail. Reverts if the strategy fails or
+    ///         any guardrail is violated. Used by reallocation (with try/catch) and by front ends.
+    function previewRanges(PoolId id, uint8 sleeveId, uint160 sqrtOracle)
+        external
+        view
+        returns (IDarwinStrategy.RangeProposal memory)
+    {
+        PoolKey storage key = _keys[id];
+        PoolConfig storage cfg = _config[id];
+        (, int24 poolTick,,) = poolManager.getSlot0(id);
+        return SleeveLogic.proposeChecked(
+            _sleeves[id][sleeveId].strategy,
+            PoolId.unwrap(id),
+            TickMath.getTickAtSqrtPrice(sqrtOracle),
+            poolTick,
+            Guardrails.Params({
+                tickSpacing: key.tickSpacing, minWidth: cfg.minWidth, maxWidth: cfg.maxWidth, maxOffset: cfg.maxOffset
+            })
+        );
+    }
 
     function sleeve(PoolId id, uint8 sleeveId) external view returns (Sleeve memory) {
         return _sleeves[id][sleeveId];
