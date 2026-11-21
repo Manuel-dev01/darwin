@@ -14,6 +14,7 @@ import {SwapParams} from "@uniswap/v4-core/src/types/PoolOperation.sol";
 import {PoolSwapTest} from "@uniswap/v4-core/src/test/PoolSwapTest.sol";
 
 import {DarwinHook} from "../../../src/DarwinHook.sol";
+import {DarwinExtension} from "../../../src/DarwinExtension.sol";
 import {DarwinLens} from "../../../src/periphery/DarwinLens.sol";
 import {PriceMath} from "../../../src/libraries/PriceMath.sol";
 import {PoolState, Sleeve, SleeveStatus, Phase} from "../../../src/types/DarwinTypes.sol";
@@ -32,6 +33,7 @@ contract DarwinHandler is Test {
     uint256 internal constant WAD = 1e18;
 
     DarwinHook public immutable hook;
+    DarwinExtension public immutable ext; // the hook's address, typed for the extension's views
     DarwinLens public immutable lens;
     IPoolManager public immutable pm;
     MockOracle public immutable oracle;
@@ -72,6 +74,7 @@ contract DarwinHandler is Test {
         uint256 clock_
     ) {
         hook = hook_;
+        ext = DarwinExtension(address(hook_));
         lens = lens_;
         pm = pm_;
         oracle = oracle_;
@@ -198,12 +201,12 @@ contract DarwinHandler is Test {
 
     /// INV-7: a successful rebalance loses at most maxValueLossBps of the sleeve's value at the oracle price.
     function rebalance(uint256 seed) external {
-        uint8 n = hook.sleeveCount(pid);
+        uint8 n = ext.sleeveCount(pid);
         uint8 i = uint8(seed % n);
         uint160 p = oracle.price();
-        (uint256 before,,) = hook.sleeveValueAt(pid, i, p);
+        (uint256 before,,) = ext.sleeveValueAt(pid, i, p);
         try hook.rebalanceSleeve(key, i) {
-            (uint256 afterV,,) = hook.sleeveValueAt(pid, i, p);
+            (uint256 afterV,,) = ext.sleeveValueAt(pid, i, p);
             uint256 floorV = before * (10_000 - lens.poolConfig(pid).maxValueLossBps) / 10_000;
             if (afterV < floorV && floorV - afterV > ghostRebalanceLoss) ghostRebalanceLoss = floorV - afterV;
             calls["rebalance"]++;
@@ -286,7 +289,7 @@ contract DarwinHandler is Test {
         (uint256 t0, uint256 t1) = (ps.buffer0, ps.buffer1);
         uint256 nPos;
         for (uint8 i; i < ps.sleeveCount; ++i) {
-            (, uint256 s0, uint256 s1) = hook.sleeveValueAt(pid, i, sqrtPool);
+            (, uint256 s0, uint256 s1) = ext.sleeveValueAt(pid, i, sqrtPool);
             t0 += s0;
             t1 += s1;
             nPos += lens.sleeve(pid, i).nPos;
@@ -315,7 +318,7 @@ contract DarwinHandler is Test {
         }
         uint256 floorShare = uint256(lens.poolConfig(pid).floorBps) * 1e14 / live;
         uint256 k = lens.poolConfig(pid).capacityMultiple;
-        uint256 nav = hook.navAt(pid, ps.settleSqrtPriceX96);
+        uint256 nav = ext.navAt(pid, ps.settleSqrtPriceX96);
         uint256 sum;
         bool anyCapped;
         for (uint8 i; i < ps.sleeveCount; ++i) {
@@ -348,7 +351,7 @@ contract DarwinHandler is Test {
         PoolState memory ps = lens.poolState(pid);
         (uint256 t0, uint256 t1) = (ps.buffer0, ps.buffer1);
         for (uint8 i; i < ps.sleeveCount; ++i) {
-            (, uint256 s0, uint256 s1) = hook.sleeveValueAt(pid, i, sqrtPool);
+            (, uint256 s0, uint256 s1) = ext.sleeveValueAt(pid, i, sqrtPool);
             t0 += s0;
             t1 += s1;
         }

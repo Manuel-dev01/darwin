@@ -22,23 +22,10 @@ abstract contract SleeveModule is DarwinStorage {
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
 
-    uint16 internal constant MAX_PERF_FEE_BPS = 2000;
-
     error NotLive();
     error RateLimited();
-    error TooManySleeves();
-    error PerfFeeTooHigh();
-    error NotGenesis();
     error UnknownSleeve();
-    error ZeroStake();
 
-    event SleeveRegistered(
-        PoolId indexed poolId,
-        uint8 indexed sleeveId,
-        address indexed curator,
-        IDarwinStrategy strategy,
-        SleeveStatus status
-    );
     event SleeveRebalanced(
         PoolId indexed poolId,
         uint8 indexed sleeveId,
@@ -46,71 +33,6 @@ abstract contract SleeveModule is DarwinStorage {
         uint128 baseLiquidity,
         uint128 limitLiquidity
     );
-
-    /*//////////////////////////////////////////////////////////////
-                              REGISTRATION
-    //////////////////////////////////////////////////////////////*/
-
-    /// @notice Register a new curator sleeve. It enters Probation; it receives capital only once promoted.
-    /// @param stakeShares vault shares the curator locks in the hook (capacity is capped at k x stake)
-    function registerSleeve(PoolKey calldata key, IDarwinStrategy strategy, uint16 perfFeeBps, uint128 stakeShares)
-        external
-        nonReentrant
-        returns (uint8 sleeveId)
-    {
-        PoolId id = key.toId();
-        PoolState storage ps = _state[id];
-        if (!ps.initialized) revert PoolNotInitialized();
-        if (ps.probationCount >= _config[id].maxProbation) revert TooManySleeves();
-        if (stakeShares == 0) revert ZeroStake();
-        ps.probationCount++;
-        sleeveId = _register(id, msg.sender, strategy, perfFeeBps, stakeShares, SleeveStatus.Probation);
-    }
-
-    /// @notice Genesis only (epoch 0): the owner seeds the initial live sleeves, such as the passive full-range expert.
-    function registerGenesisSleeve(
-        PoolKey calldata key,
-        address curator,
-        IDarwinStrategy strategy,
-        uint16 perfFeeBps,
-        uint128 stakeShares
-    ) external onlyOwner nonReentrant returns (uint8 sleeveId) {
-        PoolId id = key.toId();
-        PoolState storage ps = _state[id];
-        if (!ps.initialized) revert PoolNotInitialized();
-        if (ps.epochIndex != 0) revert NotGenesis();
-        if (ps.liveCount >= _config[id].maxLive) revert TooManySleeves();
-        ps.liveCount++;
-        sleeveId = _register(id, curator, strategy, perfFeeBps, stakeShares, SleeveStatus.Live);
-    }
-
-    function _register(
-        PoolId id,
-        address curator,
-        IDarwinStrategy strategy,
-        uint16 perfFeeBps,
-        uint128 stakeShares,
-        SleeveStatus status
-    ) internal returns (uint8 sleeveId) {
-        if (perfFeeBps > MAX_PERF_FEE_BPS) revert PerfFeeTooHigh();
-        if (address(strategy).code.length == 0) revert SleeveLogic.StrategyFailed();
-        PoolState storage ps = _state[id];
-        sleeveId = ps.sleeveCount++;
-        Sleeve storage s = _sleeves[id][sleeveId];
-        s.curator = curator;
-        s.strategy = strategy;
-        s.status = status;
-        s.perfFeeBps = perfFeeBps;
-        if (stakeShares > 0) {
-            // lock the curator's shares in the hook (exit timelock in the fee module)
-            uint256 sid = shareId(id);
-            balanceOf[msg.sender][sid] -= stakeShares;
-            balanceOf[address(this)][sid] += stakeShares;
-            emit Transfer(msg.sender, msg.sender, address(this), sid, stakeShares);
-            s.stakeShares = stakeShares;
-        }
-        emit SleeveRegistered(id, sleeveId, curator, strategy, status);
-    }
 
     /*//////////////////////////////////////////////////////////////
                                REBALANCE
@@ -168,30 +90,5 @@ abstract contract SleeveModule is DarwinStorage {
         );
         _settleNetWithClaims(key.currency0);
         _settleNetWithClaims(key.currency1);
-    }
-
-    /*//////////////////////////////////////////////////////////////
-                                 VIEWS
-    //////////////////////////////////////////////////////////////*/
-
-    /// @notice A sleeve's strategy proposal at `sqrtOracle`, after every guardrail. Reverts if the strategy fails or
-    ///         any guardrail is violated. Used by reallocation (with try/catch) and by front ends.
-    function previewRanges(PoolId id, uint8 sleeveId, uint160 sqrtOracle)
-        external
-        view
-        returns (IDarwinStrategy.RangeProposal memory)
-    {
-        PoolKey storage key = _keys[id];
-        PoolConfig storage cfg = _config[id];
-        (, int24 poolTick,,) = poolManager.getSlot0(id);
-        return SleeveLogic.proposeChecked(
-            _sleeves[id][sleeveId].strategy,
-            PoolId.unwrap(id),
-            TickMath.getTickAtSqrtPrice(sqrtOracle),
-            poolTick,
-            Guardrails.Params({
-                tickSpacing: key.tickSpacing, minWidth: cfg.minWidth, maxWidth: cfg.maxWidth, maxOffset: cfg.maxOffset
-            })
-        );
     }
 }

@@ -14,7 +14,7 @@ import {Ownable} from "solady/auth/Ownable.sol";
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
 import {EasyPosm} from "../utils/libraries/EasyPosm.sol";
 import {ExternalLP} from "../utils/mocks/ExternalLP.sol";
-import {DarwinStorage} from "../../src/modules/DarwinStorage.sol";
+import {DarwinState} from "../../src/modules/DarwinState.sol";
 import {PoolConfig, Phase} from "../../src/types/DarwinTypes.sol";
 
 /// @notice Hook permissions, pool initialization rules and exclusivity.
@@ -49,42 +49,42 @@ contract HookCoreTest is DarwinTestBase {
 
     function test_configureRejectsStaticFee() public {
         PoolKey memory k2 = PoolKey(c0, c1, 3000, 60, IHooks(address(hook)));
-        vm.expectRevert(DarwinStorage.NotDynamicFee.selector);
-        hook.configurePool(k2, defaultConfig(oracle));
+        vm.expectRevert(DarwinState.NotDynamicFee.selector);
+        ext.configurePool(k2, defaultConfig(oracle));
     }
 
     function test_configureRejectsOtherHook() public {
         PoolKey memory k2 = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(address(0xBEEF)));
-        vm.expectRevert(DarwinStorage.WrongHook.selector);
-        hook.configurePool(k2, defaultConfig(oracle));
+        vm.expectRevert(DarwinState.WrongHook.selector);
+        ext.configurePool(k2, defaultConfig(oracle));
     }
 
     function test_configureRejectsInitializedPool() public {
-        vm.expectRevert(DarwinStorage.PoolAlreadyInitialized.selector);
-        hook.configurePool(key, defaultConfig(oracle));
+        vm.expectRevert(DarwinState.PoolAlreadyInitialized.selector);
+        ext.configurePool(key, defaultConfig(oracle));
     }
 
     function test_configureRejectsBadConfig() public {
         PoolKey memory k2 = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 10, IHooks(address(hook)));
         PoolConfig memory cfg = defaultConfig(oracle);
         cfg.maxOracleDevBps = 0;
-        vm.expectRevert(DarwinStorage.InvalidConfig.selector);
-        hook.configurePool(k2, cfg);
+        vm.expectRevert(DarwinState.InvalidConfig.selector);
+        ext.configurePool(k2, cfg);
         cfg = defaultConfig(oracle);
         cfg.initialFee = 1_000_001;
-        vm.expectRevert(DarwinStorage.InvalidConfig.selector);
-        hook.configurePool(k2, cfg);
+        vm.expectRevert(DarwinState.InvalidConfig.selector);
+        ext.configurePool(k2, cfg);
         cfg = defaultConfig(oracle);
         cfg.maxLive = 9;
-        vm.expectRevert(DarwinStorage.InvalidConfig.selector);
-        hook.configurePool(k2, cfg);
+        vm.expectRevert(DarwinState.InvalidConfig.selector);
+        ext.configurePool(k2, cfg);
     }
 
     function test_configureOnlyOwner() public {
         PoolKey memory k2 = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 10, IHooks(address(hook)));
         vm.prank(alice);
         vm.expectRevert(Ownable.Unauthorized.selector);
-        hook.configurePool(k2, defaultConfig(oracle));
+        ext.configurePool(k2, defaultConfig(oracle));
     }
 
     /// External liquidity is impossible: a direct PoolManager add hits beforeAddLiquidity and reverts.
@@ -116,7 +116,7 @@ contract HookCoreTest is DarwinTestBase {
 
     function test_unknownUnlockActionReverts() public {
         vm.prank(address(poolManager));
-        vm.expectRevert(DarwinStorage.UnknownAction.selector);
+        vm.expectRevert(DarwinState.UnknownAction.selector);
         hook.unlockCallback(abi.encode(uint8(99), bytes("")));
     }
 }

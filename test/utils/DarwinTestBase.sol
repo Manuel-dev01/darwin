@@ -16,6 +16,7 @@ import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 import {BaseTest} from "./BaseTest.sol";
 import {MockOracle} from "./mocks/MockOracle.sol";
 import {DarwinHook} from "../../src/DarwinHook.sol";
+import {DarwinExtension} from "../../src/DarwinExtension.sol";
 import {DarwinLens} from "../../src/periphery/DarwinLens.sol";
 import {PoolConfig} from "../../src/types/DarwinTypes.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
@@ -31,6 +32,8 @@ abstract contract DarwinTestBase is BaseTest {
     bytes32 internal constant ERC20_TRANSFER = keccak256("Transfer(address,address,uint256)");
 
     DarwinHook internal hook;
+    /// @dev The hook's address, typed for the functions that run in `DarwinExtension` (configuration, registration, views).
+    DarwinExtension internal ext;
     DarwinLens internal lens;
     MockOracle internal oracle;
     Currency internal c0;
@@ -47,14 +50,16 @@ abstract contract DarwinTestBase is BaseTest {
         oracle = new MockOracle(Constants.SQRT_PRICE_1_1);
 
         address hookAddr = address(FLAGS ^ (0x4444 << 144));
-        deployCodeTo(_hookArtifact(), abi.encode(poolManager, address(this)), hookAddr);
+        DarwinExtension impl = new DarwinExtension(poolManager);
+        deployCodeTo(_hookArtifact(), abi.encode(poolManager, address(this), address(impl)), hookAddr);
         hook = DarwinHook(hookAddr);
+        ext = DarwinExtension(hookAddr);
         lens = new DarwinLens(hookAddr);
         vm.label(hookAddr, "DarwinHook");
 
         key = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(hookAddr));
         pid = key.toId();
-        hook.configurePool(key, defaultConfig(oracle));
+        ext.configurePool(key, defaultConfig(oracle));
         poolManager.initialize(key, Constants.SQRT_PRICE_1_1);
 
         _fund(alice);

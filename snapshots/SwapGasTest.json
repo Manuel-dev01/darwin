@@ -1,9 +1,9 @@
 {
-  "cross_darwin_announce": "250945",
+  "cross_darwin_announce": "250769",
   "cross_vanilla": "170988",
-  "swap_darwin_newBlock_firstPass": "183255",
-  "swap_darwin_newBlock_steady": "149092",
-  "swap_darwin_sameBlock": "152055",
+  "swap_darwin_newBlock_firstPass": "183079",
+  "swap_darwin_newBlock_steady": "148916",
+  "swap_darwin_sameBlock": "151879",
   "swap_vanilla_newBlock": "140791",
   "swap_vanilla_sameBlock": "135028",
   "swap_vanilla_steady": "123755"

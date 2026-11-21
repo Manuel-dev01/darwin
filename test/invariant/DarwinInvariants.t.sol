@@ -37,9 +37,9 @@ contract DarwinInvariants is DarwinTestBase {
 
         // the owner seeds the vault, then stakes part of its shares behind the narrow sleeve (cap = k x stake / NAV)
         hook.deposit(key, 1000e18, 1000e18, 0, address(this));
-        hook.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
-        hook.registerGenesisSleeve(key, address(0xB), narrow, 1000, uint128(_shares(address(this)) / 100));
-        hook.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
+        ext.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
+        ext.registerGenesisSleeve(key, address(0xB), narrow, 1000, uint128(_shares(address(this)) / 100));
+        ext.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
         _deposit(alice, 500e18, 500e18);
         hook.settleEpoch(key);
         while (!hook.reallocate(key, 6)) {}

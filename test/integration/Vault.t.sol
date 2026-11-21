@@ -6,7 +6,7 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
-import {DarwinStorage} from "../../src/modules/DarwinStorage.sol";
+import {DarwinState} from "../../src/modules/DarwinState.sol";
 import {ShareMath} from "../../src/libraries/ShareMath.sol";
 import {PriceMath} from "../../src/libraries/PriceMath.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
@@ -109,30 +109,30 @@ contract VaultTest is DarwinTestBase {
 
     function test_depositSlippageReverts() public {
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.Slippage.selector);
+        vm.expectRevert(DarwinState.Slippage.selector);
         hook.deposit(key, 1e18, 0, type(uint256).max, alice);
     }
 
     function test_depositZeroReverts() public {
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.ZeroAmount.selector);
+        vm.expectRevert(DarwinState.ZeroAmount.selector);
         hook.deposit(key, 0, 0, 0, alice);
     }
 
     function test_withdrawMoreThanBalanceReverts() public {
         uint256 s = _deposit(alice, 1e18, 1e18);
         vm.prank(bob);
-        vm.expectRevert(DarwinStorage.InsufficientShares.selector);
+        vm.expectRevert(DarwinState.InsufficientShares.selector);
         hook.withdraw(key, s, 0, 0, bob);
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.InsufficientShares.selector);
+        vm.expectRevert(DarwinState.InsufficientShares.selector);
         hook.withdraw(key, s + 1, 0, 0, alice);
     }
 
     function test_withdrawSlippageReverts() public {
         uint256 s = _deposit(alice, 1e18, 1e18);
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.Slippage.selector);
+        vm.expectRevert(DarwinState.Slippage.selector);
         hook.withdraw(key, s, 1e18, 0, alice);
     }
 
@@ -227,21 +227,21 @@ contract VaultTest is DarwinTestBase {
     function test_withdrawUninitializedPoolReverts() public {
         key.tickSpacing = 10;
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.PoolNotInitialized.selector);
+        vm.expectRevert(DarwinState.PoolNotInitialized.selector);
         hook.withdraw(key, 1, 0, 0, alice);
     }
 
     function test_depositUninitializedPoolReverts() public {
         key.tickSpacing = 10;
         vm.prank(alice);
-        vm.expectRevert(DarwinStorage.PoolNotInitialized.selector);
+        vm.expectRevert(DarwinState.PoolNotInitialized.selector);
         hook.deposit(key, 1, 1, 0, alice);
     }
 
     function test_navAtCountsBuffer() public {
         _deposit(alice, 2e18, 3e18);
-        assertEq(hook.navAt(pid, Constants.SQRT_PRICE_1_1), 5e18);
-        assertEq(hook.navAt(pid, Constants.SQRT_PRICE_4_1), 3e18 + 8e18);
+        assertEq(ext.navAt(pid, Constants.SQRT_PRICE_1_1), 5e18);
+        assertEq(ext.navAt(pid, Constants.SQRT_PRICE_4_1), 3e18 + 8e18);
     }
 
     function _unused(Vm.Log[] memory) internal pure {}

@@ -14,9 +14,9 @@ import {Constants} from "@uniswap/v4-core/test/utils/Constants.sol";
 
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
 import {MockStrategy} from "../utils/mocks/MockStrategy.sol";
+import {DarwinState} from "../../src/modules/DarwinState.sol";
 import {EpochModule} from "../../src/modules/EpochModule.sol";
 import {PriceMath} from "../../src/libraries/PriceMath.sol";
-import {DarwinStorage} from "../../src/modules/DarwinStorage.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
 import {IDarwinEvents} from "../../src/interfaces/IDarwinEvents.sol";
 import {Sleeve, SleeveStatus, Phase} from "../../src/types/DarwinTypes.sol";
@@ -46,9 +46,9 @@ contract EpochTest is DarwinTestBase {
         narrow.set(-300, 300, 0, 0);
         wide = new MockStrategy();
         wide.set(-3000, 3000, 0, 0);
-        sP = hook.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
-        sN = hook.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
-        sW = hook.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
+        sP = ext.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
+        sN = ext.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
+        sW = ext.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
         _deposit(alice, 1000e18, 1000e18);
     }
 
@@ -129,9 +129,9 @@ contract EpochTest is DarwinTestBase {
         assertEq(ps.epochIndex, 1);
         assertEq(uint8(ps.phase), uint8(Phase.Active));
         // uniform genesis weights: each live sleeve holds about a third of NAV, the buffer about nothing
-        uint256 nav = hook.navAt(pid, oracle.price());
+        uint256 nav = ext.navAt(pid, oracle.price());
         for (uint8 i; i < 3; ++i) {
-            (uint256 v,,) = hook.sleeveValueAt(pid, i, oracle.price());
+            (uint256 v,,) = ext.sleeveValueAt(pid, i, oracle.price());
             assertApproxEqRel(v, nav / 3, 0.002e18);
             assertGt(lens.sleeve(pid, i).startValue, 0);
         }
@@ -212,7 +212,7 @@ contract EpochTest is DarwinTestBase {
         hook.settleEpoch(key);
         oracle.setFresh(true);
         hook.settleEpoch(key);
-        vm.expectRevert(DarwinStorage.NotActive.selector);
+        vm.expectRevert(DarwinState.NotActive.selector);
         hook.settleEpoch(key); // single settlement per epoch (INV-9)
     }
 
@@ -225,7 +225,7 @@ contract EpochTest is DarwinTestBase {
         hook.settleEpoch(key);
         hook.reallocate(key, 1);
         vm.prank(bob);
-        vm.expectRevert(DarwinStorage.NotActive.selector);
+        vm.expectRevert(DarwinState.NotActive.selector);
         hook.deposit(key, 1e18, 1e18, 0, bob);
         uint256 half = _shares(alice) / 2;
         (uint256 o0, uint256 o1) = _withdraw(alice, half);
@@ -252,7 +252,7 @@ contract EpochTest is DarwinTestBase {
     function test_probationSleeveGetsNoCapital() public {
         uint128 stake = uint128(_shares(alice) / 100);
         vm.prank(alice);
-        uint8 id = hook.registerSleeve(key, narrow, 500, stake);
+        uint8 id = ext.registerSleeve(key, narrow, 500, stake);
         _settleAndReallocate(8);
         Sleeve memory s = lens.sleeve(pid, id);
         assertEq(uint8(s.status), uint8(SleeveStatus.Probation));
@@ -263,9 +263,9 @@ contract EpochTest is DarwinTestBase {
     /// INV-3 flavour: reallocation does not destroy value beyond placement rounding.
     function test_reallocationConservesNav() public {
         uint160 sp = oracle.price();
-        uint256 before = hook.navAt(pid, sp);
+        uint256 before = ext.navAt(pid, sp);
         _settleAndReallocate(6);
-        uint256 afterNav = hook.navAt(pid, sp);
+        uint256 afterNav = ext.navAt(pid, sp);
         assertLe(afterNav, before);
         assertLe(before - afterNav, 10, "at most a few wei of rounding per position");
     }
@@ -280,7 +280,7 @@ contract EpochTest is DarwinTestBase {
         uint160 p = oracle.price();
         (uint160 sqrtPool,,,) = poolManager.getSlot0(pid);
         // the gap exists: what the vault would pay out is worth more at the oracle than mark-to-oracle NAV says
-        assertGt(_payoutAt(sqrtPool, p), hook.navAt(pid, p) + 1e14, "no concavity gap to exploit");
+        assertGt(_payoutAt(sqrtPool, p), ext.navAt(pid, p) + 1e14, "no concavity gap to exploit");
 
         uint256 in0 = 1000e18;
         uint256 in1 = 1000e18;
@@ -294,7 +294,7 @@ contract EpochTest is DarwinTestBase {
         uint256 t0 = lens.poolState(pid).buffer0;
         uint256 t1 = lens.poolState(pid).buffer1;
         for (uint8 i; i < lens.poolState(pid).sleeveCount; ++i) {
-            (, uint256 s0, uint256 s1) = hook.sleeveValueAt(pid, i, sqrtPool);
+            (, uint256 s0, uint256 s1) = ext.sleeveValueAt(pid, i, sqrtPool);
             t0 += s0;
             t1 += s1;
         }
@@ -304,7 +304,7 @@ contract EpochTest is DarwinTestBase {
     function test_registerSleeveRequiresStake() public {
         vm.prank(alice);
         vm.expectRevert();
-        hook.registerSleeve(key, narrow, 500, 0);
+        ext.registerSleeve(key, narrow, 500, 0);
     }
 
     struct PoolStateView {

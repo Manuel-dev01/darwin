@@ -18,8 +18,8 @@ import {Ownable} from "solady/auth/Ownable.sol";
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
 import {MockStrategy} from "../utils/mocks/MockStrategy.sol";
 import {DarwinHookHarness} from "../utils/mocks/DarwinHookHarness.sol";
+import {DarwinState} from "../../src/modules/DarwinState.sol";
 import {SleeveModule} from "../../src/modules/SleeveModule.sol";
-import {DarwinStorage} from "../../src/modules/DarwinStorage.sol";
 import {SleeveLogic} from "../../src/libraries/SleeveLogic.sol";
 import {Guardrails} from "../../src/libraries/Guardrails.sol";
 import {ShareMath} from "../../src/libraries/ShareMath.sol";
@@ -50,7 +50,7 @@ contract SleeveTest is DarwinTestBase {
     }
 
     function _genesis(MockStrategy s) internal returns (uint8 id) {
-        id = hook.registerGenesisSleeve(key, address(0xC0FFEE), s, 1000, 0);
+        id = ext.registerGenesisSleeve(key, address(0xC0FFEE), s, 1000, 0);
     }
 
     function _funded(MockStrategy s, uint128 amt) internal returns (uint8 id) {
@@ -99,7 +99,7 @@ contract SleeveTest is DarwinTestBase {
     function test_registerSleeveEntersProbationAndLocksStake() public {
         uint256 stake = _shares(alice) / 10;
         vm.prank(alice);
-        uint8 id = hook.registerSleeve(key, strat, 1500, uint128(stake));
+        uint8 id = ext.registerSleeve(key, strat, 1500, uint128(stake));
         Sleeve memory s = lens.sleeve(pid, id);
         assertEq(uint8(s.status), uint8(SleeveStatus.Probation));
         assertEq(s.curator, alice);
@@ -110,49 +110,49 @@ contract SleeveTest is DarwinTestBase {
 
     function test_registerRejectsHighPerfFee() public {
         vm.prank(alice);
-        vm.expectRevert(SleeveModule.PerfFeeTooHigh.selector);
-        hook.registerSleeve(key, strat, 2001, 1e6);
+        vm.expectRevert(DarwinState.PerfFeeTooHigh.selector);
+        ext.registerSleeve(key, strat, 2001, 1e6);
     }
 
     function test_registerRejectsNonContractStrategy() public {
         vm.prank(alice);
         vm.expectRevert(SleeveLogic.StrategyFailed.selector);
-        hook.registerSleeve(key, MockStrategy(address(0xdead)), 100, 1e6);
+        ext.registerSleeve(key, MockStrategy(address(0xdead)), 100, 1e6);
     }
 
     function test_registerRejectsStakeAboveBalance() public {
         vm.prank(bob);
         vm.expectRevert();
-        hook.registerSleeve(key, strat, 100, 1);
+        ext.registerSleeve(key, strat, 100, 1);
     }
 
     function test_probationCapEnforced() public {
         for (uint256 i; i < 4; ++i) {
             vm.prank(alice);
-            hook.registerSleeve(key, strat, 100, 1e6);
+            ext.registerSleeve(key, strat, 100, 1e6);
         }
         vm.prank(alice);
-        vm.expectRevert(SleeveModule.TooManySleeves.selector);
-        hook.registerSleeve(key, strat, 100, 1e6);
+        vm.expectRevert(DarwinState.TooManySleeves.selector);
+        ext.registerSleeve(key, strat, 100, 1e6);
     }
 
     function test_genesisOnlyOwner() public {
         vm.prank(alice);
         vm.expectRevert(Ownable.Unauthorized.selector);
-        hook.registerGenesisSleeve(key, alice, strat, 0, 0);
+        ext.registerGenesisSleeve(key, alice, strat, 0, 0);
     }
 
     function test_genesisOnlyAtEpochZero() public {
         h.harnessSetEpoch(key, 1);
-        vm.expectRevert(SleeveModule.NotGenesis.selector);
-        hook.registerGenesisSleeve(key, alice, strat, 0, 0);
+        vm.expectRevert(DarwinState.NotGenesis.selector);
+        ext.registerGenesisSleeve(key, alice, strat, 0, 0);
     }
 
     function test_liveCapEnforced() public {
         for (uint256 i; i < 8; ++i) {
             _genesis(strat);
         }
-        vm.expectRevert(SleeveModule.TooManySleeves.selector);
+        vm.expectRevert(DarwinState.TooManySleeves.selector);
         _genesis(strat);
     }
 
@@ -211,7 +211,7 @@ contract SleeveTest is DarwinTestBase {
 
     function test_rebalanceRequiresLiveSleeve() public {
         vm.prank(alice);
-        uint8 id = hook.registerSleeve(key, strat, 100, 1e6);
+        uint8 id = ext.registerSleeve(key, strat, 100, 1e6);
         vm.expectRevert(SleeveModule.NotLive.selector);
         hook.rebalanceSleeve(key, id);
     }
@@ -479,14 +479,14 @@ contract SleeveTest is DarwinTestBase {
         PoolConfig memory cfg = defaultConfig(oracle);
         cfg.minWidth = 20;
         cfg.maxValueLossBps = epsBps;
-        hook.configurePool(_k2, cfg);
+        ext.configurePool(_k2, cfg);
         poolManager.initialize(_k2, Constants.SQRT_PRICE_1_1);
         oracle.set(TickMath.getSqrtPriceAtTick(45)); // inside the 50 bps band
         vm.prank(alice);
         hook.deposit(_k2, 100e18, 100e18, 0, alice);
         MockStrategy tight = new MockStrategy();
         tight.set(-20, 60, 0, 0); // contains oracle tick 45, centre 20 ticks away
-        id = hook.registerGenesisSleeve(_k2, alice, tight, 0, 0);
+        id = ext.registerGenesisSleeve(_k2, alice, tight, 0, 0);
         h.harnessFundSleeve(_k2, id, 100e18, 100e18);
     }
 

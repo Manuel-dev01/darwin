@@ -16,7 +16,7 @@ import {ModifyLiquidityParams, SwapParams} from "@uniswap/v4-core/src/types/Pool
 import {VaultModule} from "./modules/VaultModule.sol";
 import {SleeveModule} from "./modules/SleeveModule.sol";
 import {EpochModule} from "./modules/EpochModule.sol";
-import {PoolConfig, PoolState, Phase} from "./types/DarwinTypes.sol";
+import {PoolState, Phase} from "./types/DarwinTypes.sol";
 import {IDarwinTape} from "./interfaces/IDarwinTape.sol";
 import {Tape} from "./libraries/Tape.sol";
 import {TapeLogic} from "./libraries/TapeLogic.sol";
@@ -35,8 +35,25 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback, 
     ///         so one failed callback (stale oracle, TWAP gate) can't stall the engine.
     uint64 internal constant NUDGE_RETRY = 15 minutes;
 
-    constructor(IPoolManager _poolManager, address _owner) BaseHook(_poolManager) {
+    /// @notice The cold-path implementation (configuration, registration, views); see `fallback`.
+    address public immutable extension;
+
+    constructor(IPoolManager _poolManager, address _owner, address _extension) BaseHook(_poolManager) {
         _initializeOwner(_owner);
+        extension = _extension;
+    }
+
+    /// @notice Any selector the hook doesn't implement runs in `DarwinExtension` by DELEGATECALL, against this
+    ///         contract's storage. Keeps the hook under EIP-170 while the cold path grows; the hot path never pays it.
+    fallback() external {
+        address ext = extension;
+        assembly ("memory-safe") {
+            calldatacopy(0, 0, calldatasize())
+            let ok := delegatecall(gas(), ext, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            if iszero(ok) { revert(0, returndatasize()) }
+            return(0, returndatasize())
+        }
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -60,31 +77,6 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback, 
             afterAddLiquidityReturnDelta: false,
             afterRemoveLiquidityReturnDelta: false
         });
-    }
-
-    /*//////////////////////////////////////////////////////////////
-                                ADMIN
-    //////////////////////////////////////////////////////////////*/
-
-    /// @notice Register a pool's configuration. Must happen before the pool is initialized.
-    function configurePool(PoolKey calldata key, PoolConfig calldata cfg) external onlyOwner {
-        if (address(key.hooks) != address(this)) revert WrongHook();
-        if (key.fee != LPFeeLibrary.DYNAMIC_FEE_FLAG) revert NotDynamicFee();
-        if (key.currency0.isAddressZero()) revert NativeCurrencyUnsupported();
-        PoolId id = key.toId();
-        PoolState storage ps = _state[id];
-        if (ps.initialized) revert PoolAlreadyInitialized();
-        if (
-            address(cfg.oracle) == address(0) || cfg.epochLength == 0 || cfg.maxOracleDevBps == 0
-                || cfg.maxOracleDevBps > 10_000 || cfg.floorBps > 10_000 || cfg.initialFee > LPFeeLibrary.MAX_LP_FEE
-                || cfg.maxLive == 0 || cfg.maxLive > 8 || cfg.maxProbation > 4 || cfg.capacityMultiple == 0
-                || cfg.minWidth < key.tickSpacing || cfg.maxWidth < cfg.minWidth || cfg.maxOffset <= 0
-                || cfg.maxValueLossBps > 10_000
-        ) revert InvalidConfig();
-        _config[id] = cfg;
-        _keys[id] = key;
-        ps.configured = true;
-        emit PoolConfigured(id, cfg);
     }
 
     /*//////////////////////////////////////////////////////////////

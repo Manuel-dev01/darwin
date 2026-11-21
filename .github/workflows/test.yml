@@ -47,6 +47,9 @@ jobs:
           raise SystemExit(1 if bad else 0)
           PY
 
+      - name: Storage layout gate (DarwinExtension runs in the hook by delegatecall)
+        run: bash script/check-layout.sh
+
       - name: Test
         run: forge test -vvv
 

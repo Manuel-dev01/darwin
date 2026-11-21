@@ -14,7 +14,6 @@ import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
 import {ShareMath} from "../libraries/ShareMath.sol";
 import {PriceMath} from "../libraries/PriceMath.sol";
 import {VaultLogic} from "../libraries/VaultLogic.sol";
-import {LensLogic} from "../libraries/LensLogic.sol";
 
 /// @title VaultModule
 /// @notice ERC-6909 shares over a pool's hook-owned liquidity.
@@ -137,42 +136,10 @@ abstract contract VaultModule is DarwinStorage {
                                 VIEWS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Vault NAV in token1 raw units at `sqrtPriceX96`: buffer + every sleeve's idle claims, position principal
-    ///         (composition at `sqrtPriceX96`, not the pool price) and uncollected fees.
-    function navAt(PoolId id, uint160 sqrtPriceX96) external view returns (uint256) {
-        return _nav(id, sqrtPriceX96, sqrtPriceX96);
-    }
-
     /// @dev Holdings with positions at `sqrtComposition`, valued at `sqrtValue`.
     function _nav(PoolId id, uint160 sqrtComposition, uint160 sqrtValue) internal view returns (uint256) {
         PoolState storage ps = _state[id];
         (uint256 s0, uint256 s1) = VaultLogic.sleevesAt(poolManager, id, _sleeves[id], ps.sleeveCount, sqrtComposition);
         return PriceMath.value(ps.buffer0 + s0, ps.buffer1 + s1, sqrtValue);
-    }
-
-    /// @notice One sleeve's value at `sqrtPriceX96` (the score basis): idle + principal + uncollected fees.
-    function sleeveValueAt(PoolId id, uint8 sleeveId, uint160 sqrtPriceX96)
-        external
-        view
-        returns (uint256 value, uint256 amount0, uint256 amount1)
-    {
-        return VaultLogic.sleeveValueAt(poolManager, id, _sleeves[id], sleeveId, sqrtPriceX96);
-    }
-
-    /// @notice Raw struct reads for `DarwinLens` (0 = PoolState, 1 = PoolConfig, 2 = Sleeve), ABI-encoded.
-    function lensData(PoolId id, uint8 what, uint8 sleeveId) external view returns (bytes memory) {
-        if (what == LensLogic.POOL_STATE) return LensLogic.encodeState(_state[id]);
-        if (what == LensLogic.POOL_CONFIG) return LensLogic.encodeConfig(_config[id]);
-        return LensLogic.encodeSleeve(_sleeves[id][sleeveId]);
-    }
-
-    /// @notice Number of sleeves ever registered in a pool (ids 0 .. n-1).
-    function sleeveCount(PoolId id) external view returns (uint8) {
-        return _state[id].sleeveCount;
-    }
-
-    /// @notice A sleeve's status as uint8 (0 None, 1 Probation, 2 Live, 3 Retired).
-    function sleeveStatus(PoolId id, uint8 sleeveId) external view returns (uint8) {
-        return uint8(_sleeves[id][sleeveId].status);
     }
 }

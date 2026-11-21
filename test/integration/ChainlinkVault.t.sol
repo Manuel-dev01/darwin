@@ -12,6 +12,7 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {BaseTest} from "../utils/BaseTest.sol";
 import {MockAggregator} from "../utils/mocks/MockAggregator.sol";
 import {DarwinHook} from "../../src/DarwinHook.sol";
+import {DarwinExtension} from "../../src/DarwinExtension.sol";
 import {ChainlinkOracleAdapter} from "../../src/oracle/ChainlinkOracleAdapter.sol";
 import {AggregatorV3Interface} from "../../src/interfaces/AggregatorV3Interface.sol";
 import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
@@ -27,6 +28,7 @@ contract ChainlinkVaultTest is BaseTest {
     uint160 internal constant FLAGS = uint160(0x38C0);
 
     DarwinHook internal hook;
+    DarwinExtension internal ext;
     ChainlinkOracleAdapter internal adapter;
     MockAggregator internal ethUsd;
     MockAggregator internal usdcUsd;
@@ -57,15 +59,17 @@ contract ChainlinkVaultTest is BaseTest {
         adapter = new ChainlinkOracleAdapter(f0, f1, d0, d1, age0, age1, AggregatorV3Interface(address(0)), 0);
 
         address hookAddr = address(FLAGS ^ (0x4444 << 144));
-        deployCodeTo("DarwinHook.sol:DarwinHook", abi.encode(poolManager, address(this)), hookAddr);
+        DarwinExtension impl = new DarwinExtension(poolManager);
+        deployCodeTo("DarwinHook.sol:DarwinHook", abi.encode(poolManager, address(this), address(impl)), hookAddr);
         hook = DarwinHook(hookAddr);
+        ext = DarwinExtension(hookAddr);
 
         (Currency c0, Currency c1) = wethIs0
             ? (Currency.wrap(address(weth)), Currency.wrap(address(usdc)))
             : (Currency.wrap(address(usdc)), Currency.wrap(address(weth)));
         key = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(hookAddr));
         pid = key.toId();
-        hook.configurePool(key, _config());
+        ext.configurePool(key, _config());
         poolManager.initialize(key, adapter.sqrtPriceX96()); // start the pool at the oracle price
 
         weth.mint(alice, 1000e18);
@@ -106,7 +110,7 @@ contract ChainlinkVaultTest is BaseTest {
         vm.prank(alice);
         uint256 shares = hook.deposit(key, a0, a1, 0, alice);
         uint160 sp = adapter.sqrtPriceX96();
-        uint256 nav = hook.navAt(pid, sp);
+        uint256 nav = ext.navAt(pid, sp);
         // NAV is in token1 raw units: 3,600 USDC (6 dec) or 2 WETH (18 dec)
         uint256 expected = wethIs0 ? 3600e6 : 2e18;
         assertApproxEqRel(nav, expected, 1e9); // within 1e-9 relative (sqrt rounding)

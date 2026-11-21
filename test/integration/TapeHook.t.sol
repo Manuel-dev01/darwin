@@ -49,9 +49,9 @@ contract TapeHookTest is DarwinTestBase {
         narrow.set(-300, 300, 0, 0);
         wide = new MockStrategy();
         wide.set(-3000, 3000, 0, 0);
-        sP = hook.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
-        sN = hook.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
-        sW = hook.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
+        sP = ext.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
+        sN = ext.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
+        sW = ext.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
         _deposit(alice, 1000e18, 1000e18);
     }
 
@@ -301,7 +301,7 @@ contract TapeHookTest is DarwinTestBase {
     /// reentrancy lock, so the read succeeds and the band follows realized volatility instead of its fallback.
     function test_volBandReadsHookTapeInsideRebalance() public {
         VolBand vb = new VolBand(IDarwinTape(address(hook)), 600, 200, 120, 6000);
-        uint8 sV = hook.registerGenesisSleeve(key, address(0xD), vb, 0, 0);
+        uint8 sV = ext.registerGenesisSleeve(key, address(0xD), vb, 0, 0);
         _genesis();
         Sleeve memory s = lens.sleeve(pid, sV);
         assertEq(s.pos[0].tickUpper - s.pos[0].tickLower, 6000, "no tape yet: fallback width");

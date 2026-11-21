@@ -14,7 +14,7 @@ import {PoolState, Sleeve} from "../../../src/types/DarwinTypes.sol";
 contract DarwinHookHarness is DarwinHook {
     using PoolIdLibrary for PoolKey;
 
-    constructor(IPoolManager pm, address owner_) DarwinHook(pm, owner_) {}
+    constructor(IPoolManager pm, address owner_, address ext_) DarwinHook(pm, owner_, ext_) {}
 
     function harnessFundSleeve(PoolKey calldata key, uint8 sleeveId, uint128 a0, uint128 a1) external {
         PoolId id = key.toId();

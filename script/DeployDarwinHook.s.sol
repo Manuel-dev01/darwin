@@ -8,8 +8,9 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {HookMiner} from "@uniswap/v4-periphery/src/utils/HookMiner.sol";
 
 import {DarwinHook} from "../src/DarwinHook.sol";
+import {DarwinExtension} from "../src/DarwinExtension.sol";
 
-/// @notice Mines a CREATE2 salt for the 0x38C0 flags and deploys DarwinHook.
+/// @notice Deploys DarwinExtension, then mines a CREATE2 salt for the 0x38C0 flags and deploys DarwinHook pointing at it.
 /// @dev Usage: POOL_MANAGER=<addr> forge script script/DeployDarwinHook.s.sol --rpc-url $RPC --account darwin-deployer --broadcast
 contract DeployDarwinHookScript is Script {
     function run() external returns (DarwinHook hook) {
@@ -19,14 +20,19 @@ contract DeployDarwinHookScript is Script {
             Hooks.BEFORE_INITIALIZE_FLAG | Hooks.AFTER_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG
                 | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG
         );
-        bytes memory args = abi.encode(pm, owner);
+        vm.startBroadcast();
+        DarwinExtension ext = new DarwinExtension(pm);
+        vm.stopBroadcast();
+
+        bytes memory args = abi.encode(pm, owner, address(ext));
         (address expected, bytes32 salt) = HookMiner.find(CREATE2_FACTORY, flags, type(DarwinHook).creationCode, args);
 
         vm.startBroadcast();
-        hook = new DarwinHook{salt: salt}(pm, owner);
+        hook = new DarwinHook{salt: salt}(pm, owner, address(ext));
         vm.stopBroadcast();
 
         require(address(hook) == expected, "DeployDarwinHook: address mismatch");
+        console2.log("DarwinExtension", address(ext));
         console2.log("DarwinHook", address(hook));
     }
 }

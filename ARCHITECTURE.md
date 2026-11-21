@@ -17,10 +17,11 @@ flowchart LR
         PM[(PoolManager<br/>ERC-6909 claims)]
         subgraph HOOK["DarwinHook (one address, flags 0x38C0)"]
             V[VaultModule<br/>shares, deposit, in-kind withdraw]
-            S[SleeveModule<br/>register, guarded rebalance]
+            S[SleeveModule<br/>guarded rebalance]
             E[EpochModule<br/>settle, reallocate]
             T[Tape<br/>TWAP, sigma, sentinel]
         end
+        X[DarwinExtension<br/>config, registration, views]
         OR[ChainlinkOracleAdapter]
         ST[Strategies<br/>Passive, VolBand, Momentum,<br/>MeanRevert, Signed EIP-712]
         RX[DarwinCallbackReceiver]
@@ -44,6 +45,7 @@ flowchart LR
     CL -- AnswerUpdated --> RSC
     RSC -- callbacks --> RX
     RX -- settle / reallocate / rebalance --> E & S
+    HOOK -- fallback DELEGATECALL --> X
     LENS -. typed views .-> HOOK
 ```
 
@@ -51,9 +53,11 @@ flowchart LR
 
 | Contract | Role |
 |---|---|
-| `DarwinHook` | The hook. Owns every position in its pool and every claim balance. Composes the modules below. |
-| `modules/VaultModule` | ERC-6909 vault shares (`id = uint256(poolId)`). Oracle-priced deposits; pro-rata, in-kind withdrawals that never read the oracle. |
-| `modules/SleeveModule` | Curator registration (stake locked in shares) and permissionless, rate-limited, guard-railed rebalances. |
+| `DarwinHook` | The hook. Owns every position in its pool and every claim balance. Composes the modules below and forwards every other selector to `DarwinExtension`. |
+| `DarwinExtension` | The cold path: `configurePool`, sleeve registration and every read-only view (`navAt`, `sleeveValueAt`, `previewRanges`, `lensData`, `sleeveCount`, `sleeveStatus`). Runs only inside the hook, by `DELEGATECALL` from its `fallback`. |
+| `modules/DarwinState` | Every storage variable, error and event. The hook and the extension both inherit exactly this, so they share one layout. |
+| `modules/VaultModule` | ERC-6909 vault shares (`id = uint256(poolId)`). Oracle-valued deposits priced on payout NAV; pro-rata, in-kind withdrawals that never read the oracle. |
+| `modules/SleeveModule` | Permissionless, rate-limited, guard-railed rebalances. |
 | `modules/EpochModule` | `settleEpoch` (poke, score, allocate) and `reallocate` (batched, cursor-driven capital moves). |
 | `libraries/Tape` | Per-block ring buffer of `(tickCumulative, varianceCumulative)` plus a one-slot boundary sentinel. |
 | `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `TapeLogic`, `LensLogic`, and `HedgeAllocator`. |
@@ -161,5 +165,16 @@ and claims match the ledger exactly.
 
 ## Size budget
 
-DarwinHook is compiled with via-IR (per-file `compilation_restrictions`) and pushes the heavy lifting into linked
-libraries. Check the budget with `forge build --sizes`. The hook must stay under 24,576 bytes.
+The hook is split in two to stay under EIP-170 (24,576 bytes) as features land:
+
+- **`DarwinHook`** keeps the hot path: hook callbacks, `deposit`, `withdraw`, `rebalanceSleeve`, `settleEpoch`,
+  `reallocate`, and the tape views that strategies read inside their gas-capped staticcall. It is compiled with
+  via-IR and pushes heavy logic into linked `*Logic` libraries.
+- **`DarwinExtension`** holds everything else. The hook's `fallback` forwards any selector it doesn't implement by
+  `DELEGATECALL` to an immutable extension address, so the extension runs against the hook's storage, owner and
+  reentrancy lock, and `address(this)` is the hook. Called directly, the extension only sees its own empty storage.
+  Front ends use the merged ABI of both contracts at the hook address.
+- **One layout.** Both inherit `DarwinState` and nothing else declares storage. `script/check-layout.sh` compares
+  the two compiled storage layouts in CI, struct members included.
+
+Check the budget with `forge build --sizes`.

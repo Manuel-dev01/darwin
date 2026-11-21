@@ -48,8 +48,8 @@ contract MarkToOracleTest is DarwinTestBase {
         fullRange.set(TickMath.minUsableTick(60), TickMath.maxUsableTick(60), 0, 0);
         narrow = new MockStrategy();
         narrow.set(-600, 600, 60, 660);
-        sFull = hook.registerGenesisSleeve(key, address(0xA), fullRange, 0, 0);
-        sNarrow = hook.registerGenesisSleeve(key, address(0xB), narrow, 0, 0);
+        sFull = ext.registerGenesisSleeve(key, address(0xA), fullRange, 0, 0);
+        sNarrow = ext.registerGenesisSleeve(key, address(0xB), narrow, 0, 0);
         h.harnessFundSleeve(key, sFull, 400e18, 400e18);
         h.harnessFundSleeve(key, sNarrow, 300e18, 200e18);
         hook.rebalanceSleeve(key, sFull);
@@ -99,7 +99,7 @@ contract MarkToOracleTest is DarwinTestBase {
     }
 
     function _value(uint8 sid) internal view returns (uint256 v) {
-        (v,,) = hook.sleeveValueAt(pid, sid, oracle.price());
+        (v,,) = ext.sleeveValueAt(pid, sid, oracle.price());
     }
 
     function test_valuationMatchesReference() public {
@@ -120,7 +120,7 @@ contract MarkToOracleTest is DarwinTestBase {
         oracleTick = int24(bound(oracleTick, -50_000, 50_000));
         uint160 sp = TickMath.getSqrtPriceAtTick(oracleTick);
         (uint256 refNarrow,,) = _reference(sNarrow, sp);
-        (uint256 v,,) = hook.sleeveValueAt(pid, sNarrow, sp);
+        (uint256 v,,) = ext.sleeveValueAt(pid, sNarrow, sp);
         assertApproxEqAbs(v, refNarrow, 4);
     }
 
@@ -132,7 +132,7 @@ contract MarkToOracleTest is DarwinTestBase {
         (uint256 vNarrow0, uint256 nf0, uint256 nf1) = _reference(sNarrow, sp);
         uint256 scoreFull0 = _value(sFull);
         uint256 scoreNarrow0 = _value(sNarrow);
-        (uint256 spotNaive0,,) = hook.sleeveValueAt(pid, sNarrow, _poolPrice());
+        (uint256 spotNaive0,,) = ext.sleeveValueAt(pid, sNarrow, _poolPrice());
 
         // push the pool price up 20% (sqrt price * sqrt(1.2))
         _swapTo(uint160(FullMath.mulDiv(Constants.SQRT_PRICE_1_1, 1_095_445_115, 1_000_000_000)));
@@ -157,7 +157,7 @@ contract MarkToOracleTest is DarwinTestBase {
         assertLt((scoreNarrow1 - scoreNarrow0) * 200, scoreNarrow0);
 
         // contrast: a naive valuation at the pool's spot price is moved materially by the same push
-        (uint256 spotNaive1,,) = hook.sleeveValueAt(pid, sNarrow, _poolPrice());
+        (uint256 spotNaive1,,) = ext.sleeveValueAt(pid, sNarrow, _poolPrice());
         uint256 d = spotNaive1 > spotNaive0 ? spotNaive1 - spotNaive0 : spotNaive0 - spotNaive1;
         assertGt(d * 100, spotNaive0, "spot valuation moves > 1%");
     }
@@ -169,7 +169,7 @@ contract MarkToOracleTest is DarwinTestBase {
         }
         _swapTo(Constants.SQRT_PRICE_1_1);
         uint160 sp = oracle.price();
-        uint256 navBefore = hook.navAt(pid, sp);
+        uint256 navBefore = ext.navAt(pid, sp);
         (uint256 fullRef,,) = _reference(sFull, sp);
         assertEq(navBefore, _navReference(sp), "NAV includes fees");
         assertGt(fullRef, 0);

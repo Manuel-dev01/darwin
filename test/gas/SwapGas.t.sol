@@ -49,7 +49,7 @@ contract SwapGasTest is DarwinTestBase {
         for (uint256 i; i < 3; ++i) {
             MockStrategy m = new MockStrategy();
             m.set(lo[i], hi[i], 0, 0);
-            hook.registerGenesisSleeve(key, address(uint160(0xA + i)), m, 0, 0);
+            ext.registerGenesisSleeve(key, address(uint160(0xA + i)), m, 0, 0);
         }
         _deposit(alice, 1000e18, 1000e18);
         hook.settleEpoch(key);

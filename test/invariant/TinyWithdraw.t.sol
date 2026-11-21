@@ -40,9 +40,9 @@ contract TinyWithdrawTest is DarwinTestBase {
         narrow.set(-300, 300, 0, 0);
         MockStrategy wide = new MockStrategy();
         wide.set(-3000, 3000, 300, 600);
-        hook.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
-        hook.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
-        hook.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
+        ext.registerGenesisSleeve(key, address(0xA), passive, 0, 0);
+        ext.registerGenesisSleeve(key, address(0xB), narrow, 1000, 0);
+        ext.registerGenesisSleeve(key, address(0xC), wide, 1000, 0);
         _deposit(alice, 1000e18 + 7, 1000e18 + 13); // odd amounts so no slice divides evenly
         hook.settleEpoch(key);
         while (!hook.reallocate(key, 6)) {}
@@ -71,7 +71,7 @@ contract TinyWithdrawTest is DarwinTestBase {
         PoolState memory ps = lens.poolState(pid);
         (uint256 t0, uint256 t1) = (ps.buffer0, ps.buffer1);
         for (uint8 i; i < ps.sleeveCount; ++i) {
-            (, uint256 s0, uint256 s1) = hook.sleeveValueAt(pid, i, sqrtPool);
+            (, uint256 s0, uint256 s1) = ext.sleeveValueAt(pid, i, sqrtPool);
             t0 += s0;
             t1 += s1;
         }
