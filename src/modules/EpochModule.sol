@@ -44,7 +44,7 @@ abstract contract EpochModule is DarwinStorage {
         poolManager.unlock(abi.encode(ACTION_SETTLE, abi.encode(key)));
 
         (uint8[] memory ids, uint64[] memory w, int256[] memory r, uint256 nav) =
-            EpochLogic.scoreAndWeigh(poolManager, id, ps, _config[id], _sleeves[id], sqrtOracle);
+            EpochLogic.scoreAndWeigh(poolManager, id, ps, _config[id], _sleeves[id], _probes[id], sqrtOracle);
         ps.settleSqrtPriceX96 = sqrtOracle;
         ps.phase = Phase.Reallocating;
         ps.cursor = 0;
@@ -71,7 +71,7 @@ abstract contract EpochModule is DarwinStorage {
         ps.cursor = uint8(to);
         uint32 index = ps.epochIndex;
         if (to == total) {
-            EpochLogic.snapshot(poolManager, id, ps, _sleeves[id], sqrtOracle);
+            EpochLogic.snapshot(poolManager, id, ps, _sleeves[id], _probes[id], sqrtOracle);
             ps.epochIndex = index + 1;
             ps.endsAt = uint64(block.timestamp) + _config[id].epochLength;
             ps.phase = Phase.Active;

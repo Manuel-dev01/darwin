@@ -9,10 +9,11 @@ import {ModifyLiquidityParams} from "@uniswap/v4-core/src/types/PoolOperation.so
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 
-import {PoolConfig, PoolState, Sleeve, SleeveStatus} from "../types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Sleeve, SleeveStatus, Probe} from "../types/DarwinTypes.sol";
 import {IDarwinStrategy} from "../interfaces/IDarwinStrategy.sol";
 import {HedgeAllocator} from "./HedgeAllocator.sol";
 import {SleeveLogic} from "./SleeveLogic.sol";
+import {ProbationLogic} from "./ProbationLogic.sol";
 import {MarkToOracle} from "./MarkToOracle.sol";
 import {PriceMath} from "./PriceMath.sol";
 import {ShareMath} from "./ShareMath.sol";
@@ -88,19 +89,37 @@ library EpochLogic {
         PoolState storage ps,
         PoolConfig storage cfg,
         mapping(uint8 => Sleeve) storage sleeves,
+        mapping(uint8 => Probe) storage probes,
         uint160 sqrtOracle
     ) public returns (uint8[] memory ids, uint64[] memory weights, int256[] memory returnsWad, uint256 nav) {
         uint8 n = ps.sleeveCount;
-        uint256 live;
         nav = PriceMath.value(ps.buffer0, ps.buffer1, sqrtOracle);
         uint256[] memory values = new uint256[](n);
+        uint8 passiveId = type(uint8).max;
         for (uint8 i; i < n; ++i) {
             (uint256 a0, uint256 a1) = MarkToOracle.sleeveAt(pm, id, address(this), i, sqrtOracle, sleeves[i]);
             values[i] = PriceMath.value(a0, a1, sqrtOracle);
             nav += values[i];
+            if (passiveId == type(uint8).max && sleeves[i].status == SleeveStatus.Live) passiveId = i;
+        }
+        if (passiveId == type(uint8).max) revert NoLiveSleeves();
+
+        // probation and retirement first, so a promoted sleeve joins this epoch's weights at the floor share
+        ProbationLogic.lifecycle(
+            pm,
+            id,
+            ps,
+            cfg,
+            sleeves,
+            probes,
+            sqrtOracle,
+            passiveId,
+            _excessReturn(sleeves[passiveId], values[passiveId], sqrtOracle)
+        );
+        uint256 live;
+        for (uint8 i; i < n; ++i) {
             if (sleeves[i].status == SleeveStatus.Live) live++;
         }
-        if (live == 0) revert NoLiveSleeves();
 
         ids = new uint8[](live);
         weights = new uint64[](live);
@@ -176,6 +195,12 @@ library EpochLogic {
             uint256 target = s.status == SleeveStatus.Live ? s.targetValue : 0;
             uint256 tol = FullMath.mulDiv(target, TOLERANCE_BPS, 10_000);
             if (c < n) {
+                if (s.status == SleeveStatus.Probation) {
+                    // probes are placed in the release phase, before any live sleeve is funded (the fund steps would
+                    // otherwise leave no buffer for a moved probe's top-up)
+                    ProbationLogic.place(pm, key, id, ps, s, i, sqrtOracle, sqrtPool);
+                    continue;
+                }
                 if (v > target + tol) _release(pm, key, ps, s, i, v, target);
                 else continue;
             } else {
@@ -242,17 +267,23 @@ library EpochLogic {
         }
     }
 
-    /// @notice Snapshot each live sleeve's epoch-start HODL basket (composition at the oracle price) and value.
+    /// @notice Snapshot each live sleeve's epoch-start HODL basket (composition at the oracle price) and value, and open
+    ///         each placed probe's virtual position over the same window.
     function snapshot(
         IPoolManager pm,
         PoolId id,
         PoolState storage ps,
         mapping(uint8 => Sleeve) storage sleeves,
+        mapping(uint8 => Probe) storage probes,
         uint160 sqrtOracle
     ) public {
         uint8 n = ps.sleeveCount;
         for (uint8 i; i < n; ++i) {
             Sleeve storage s = sleeves[i];
+            if (s.status == SleeveStatus.Probation) {
+                if (s.nPos != 0) ProbationLogic.open(pm, id, s.pos[0], probes[i], sqrtOracle);
+                continue;
+            }
             if (s.status != SleeveStatus.Live) continue;
             (uint256 a0, uint256 a1) = MarkToOracle.sleeveAt(pm, id, address(this), i, sqrtOracle, s);
             s.hodl0 = a0.toUint128();

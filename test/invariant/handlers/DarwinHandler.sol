@@ -213,6 +213,26 @@ contract DarwinHandler is Test {
         } catch {}
     }
 
+    /// A depositor stakes part of its shares and enters a new strategy on probation (narrow or wide, around the
+    /// oracle). It then paper-trades through a dust probe and may be promoted or retired at settlement.
+    function registerProbation(uint256 seed, int256 centre, uint256 halfWidth) external {
+        address who = _actor(seed);
+        uint256 bal = _shares(who);
+        if (bal < 100) return;
+        MockStrategy s = new MockStrategy();
+        int24 o = _oracleTick();
+        int24 c = _align(o + int24(bound(centre, -300, 300)));
+        int24 hw = _align(int24(int256(bound(halfWidth, 120, 3000))));
+        if (c - hw > o) c = _align(o);
+        if (c + hw <= o) c = _align(o);
+        s.set(c - hw, c + hw, 0, 0);
+        vm.prank(who);
+        try ext.registerSleeve(key, s, 500, uint128(bal / 50)) {
+            strategies.push(s); // setRange can steer it too (it may be promoted)
+            calls["registerProbation"]++;
+        } catch {}
+    }
+
     /// INV-8: an outside LP can never add liquidity to a Darwin pool.
     function outsiderAdd(int256 centre) external {
         int24 c = _align(_oracleTick() + int24(bound(centre, -600, 600)));

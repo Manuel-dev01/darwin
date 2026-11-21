@@ -29,6 +29,7 @@ struct PoolConfig {
     uint16 capacityMultiple; // k: sleeve capital <= k * curator stake
     uint8 maxLive;
     uint8 maxProbation;
+    uint16 probationEpochs; // epochs a probation sleeve is scored before it can be promoted (retired at 2x unpromoted)
     uint24 initialFee; // initial dynamic LP fee (pips), set in afterInitialize
     // guardrails (enforced by the hook, never trusted to strategies)
     int24 minWidth; // ticks
@@ -84,4 +85,19 @@ struct PoolState {
     uint128 buffer0; // unallocated claim units
     uint128 buffer1;
     uint256 totalShares;
+}
+
+/// @notice A probation sleeve's paper-trading record. The sleeve's `pos[0]` is a real dust position (the probe) that
+///         keeps both range ticks initialized, so the PoolManager tracks fee growth there. Scoring applies that fee
+///         growth to `virtualL` (0.5% of the in-range liquidity at placement), marked to oracle exactly like a live sleeve.
+struct Probe {
+    uint128 virtualL; // virtual liquidity over pos[0]'s range for the current epoch; 0 = not placed
+    uint256 fg0Start; // feeGrowthInside at placement
+    uint256 fg1Start;
+    uint128 hodl0; // virtual epoch-start basket (composition at the oracle price)
+    uint128 hodl1;
+    uint128 startValue;
+    int96 cumVirtualWad; // sum of clipped virtual rewards r~ over the scored epochs
+    int96 cumPassiveWad; // sum of the passive expert's r~ over the same epochs
+    uint16 epochs; // epochs scored on probation
 }

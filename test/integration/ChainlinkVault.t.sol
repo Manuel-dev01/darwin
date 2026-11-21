@@ -91,6 +91,7 @@ contract ChainlinkVaultTest is BaseTest {
             capacityMultiple: 20,
             maxLive: 8,
             maxProbation: 4,
+            probationEpochs: 24,
             initialFee: 3000,
             minWidth: 120,
             maxWidth: 20_000,

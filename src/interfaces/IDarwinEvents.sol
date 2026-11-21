@@ -17,4 +17,23 @@ interface IDarwinEvents {
 
     /// @notice A swap moved the pool tick across a live sleeve's range boundary.
     event SleeveOutOfRange(PoolId indexed poolId, uint8 indexed sleeveId, int24 tick);
+
+    /// @notice A probation sleeve's virtual epoch was scored. `rWad` is its raw virtual excess return; the running
+    ///         sums are the clipped rewards of the sleeve and of the passive expert over the same epochs.
+    event ProbationScored(
+        PoolId indexed poolId,
+        uint8 indexed sleeveId,
+        uint32 indexed epochIndex,
+        int256 rWad,
+        int256 cumVirtualWad,
+        int256 cumPassiveWad,
+        uint16 epochs
+    );
+
+    /// @notice A probation sleeve passed and joins the live set at the floor weight this epoch.
+    event SleevePromoted(PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex);
+
+    /// @notice A sleeve left the tournament. Reason 1: three strikes. Reason 2: probation expired unpromoted.
+    ///         Its capital returns to the buffer at this epoch's reallocation; its stake stays locked.
+    event SleeveRetired(PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex, uint8 reason);
 }

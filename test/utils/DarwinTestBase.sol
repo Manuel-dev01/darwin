@@ -59,7 +59,7 @@ abstract contract DarwinTestBase is BaseTest {
 
         key = PoolKey(c0, c1, LPFeeLibrary.DYNAMIC_FEE_FLAG, 60, IHooks(hookAddr));
         pid = key.toId();
-        ext.configurePool(key, defaultConfig(oracle));
+        ext.configurePool(key, _poolConfig());
         poolManager.initialize(key, Constants.SQRT_PRICE_1_1);
 
         _fund(alice);
@@ -69,6 +69,11 @@ abstract contract DarwinTestBase is BaseTest {
     /// @dev Integration suites that need ledger shortcuts deploy the harness instead.
     function _hookArtifact() internal pure virtual returns (string memory) {
         return "DarwinHook.sol:DarwinHook";
+    }
+
+    /// @dev The config `setUp` registers; suites override it to change one parameter.
+    function _poolConfig() internal view virtual returns (PoolConfig memory) {
+        return defaultConfig(oracle);
     }
 
     function defaultConfig(IOracleAdapter o) internal pure returns (PoolConfig memory) {
@@ -82,6 +87,7 @@ abstract contract DarwinTestBase is BaseTest {
             capacityMultiple: 20,
             maxLive: 8,
             maxProbation: 4,
+            probationEpochs: 24,
             initialFee: 3000,
             minWidth: 120,
             maxWidth: 20_000,

@@ -9,7 +9,7 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 import {DarwinTestBase} from "../utils/DarwinTestBase.sol";
 import {MockStrategy} from "../utils/mocks/MockStrategy.sol";
 import {DarwinHandler} from "./handlers/DarwinHandler.sol";
-import {PoolState, Sleeve, SleeveStatus, Phase} from "../../src/types/DarwinTypes.sol";
+import {PoolState, PoolConfig, Sleeve, SleeveStatus, Phase} from "../../src/types/DarwinTypes.sol";
 
 /// @notice Stateful invariants INV-1...9 over random sequences of every public action (see DarwinHandler).
 ///         Three genesis sleeves: passive full range, a narrow staked sleeve (capacity-capped) and a wide one.
@@ -21,6 +21,12 @@ contract DarwinInvariants is DarwinTestBase {
     DarwinHandler internal handler;
     address[] internal actors;
     address internal carol = makeAddr("carol");
+
+    /// Probation of 2 epochs (production: 24), so promotions and expiries happen within one run.
+    function _poolConfig() internal view override returns (PoolConfig memory c) {
+        c = defaultConfig(oracle);
+        c.probationEpochs = 2;
+    }
 
     function setUp() public override {
         vm.warp(T0);
@@ -52,7 +58,7 @@ contract DarwinInvariants is DarwinTestBase {
         strats[1] = wide;
         handler = new DarwinHandler(hook, lens, poolManager, oracle, key, actors, strats, T0);
 
-        bytes4[] memory sel = new bytes4[](14);
+        bytes4[] memory sel = new bytes4[](15);
         sel[0] = DarwinHandler.deposit.selector;
         sel[1] = DarwinHandler.withdraw.selector;
         sel[2] = DarwinHandler.withdrawTiny.selector;
@@ -67,6 +73,7 @@ contract DarwinInvariants is DarwinTestBase {
         sel[11] = DarwinHandler.settle.selector;
         sel[12] = DarwinHandler.reallocate.selector;
         sel[13] = DarwinHandler.nextEpoch.selector;
+        sel[14] = DarwinHandler.registerProbation.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
         targetContract(address(handler));
     }
@@ -154,9 +161,43 @@ contract DarwinInvariants is DarwinTestBase {
         assertEq(handler.ghostEpochBreach(), 0, "INV-9");
     }
 
+    /// INV-10: probation sleeves hold no LP capital: zero weight, zero target, and at most a dust probe.
+    function invariant_INV10_probationHoldsOnlyDust() public view {
+        PoolState memory ps = lens.poolState(pid);
+        for (uint8 i; i < ps.sleeveCount; ++i) {
+            Sleeve memory s = lens.sleeve(pid, i);
+            if (s.status != SleeveStatus.Probation) continue;
+            assertEq(s.weightWad, 0, "INV-10 weight");
+            assertEq(s.targetValue, 0, "INV-10 target");
+            assertLe(s.nPos, 1, "INV-10 more than a probe");
+            if (s.nPos == 1) assertEq(s.pos[0].liquidity <= 1e4, true, "INV-10 probe above dust liquidity");
+            (uint256 v,,) = ext.sleeveValueAt(pid, i, oracle.price());
+            assertLe(v, 1e6, "INV-10 probation value above dust");
+        }
+    }
+
+    /// INV-11: the registry is consistent: counters match statuses, the cap holds, the passive expert stays live.
+    function invariant_INV11_registry() public view {
+        PoolState memory ps = lens.poolState(pid);
+        uint256 live;
+        uint256 probation;
+        for (uint8 i; i < ps.sleeveCount; ++i) {
+            SleeveStatus st = lens.sleeve(pid, i).status;
+            if (st == SleeveStatus.Live) live++;
+            else if (st == SleeveStatus.Probation) probation++;
+        }
+        assertEq(live, ps.liveCount, "INV-11 liveCount");
+        assertEq(probation, ps.probationCount, "INV-11 probationCount");
+        assertLe(ps.sleeveCount, 32, "INV-11 cap");
+        assertLe(ps.liveCount, lens.poolConfig(pid).maxLive, "INV-11 maxLive");
+        assertLe(ps.probationCount, lens.poolConfig(pid).maxProbation, "INV-11 maxProbation");
+        assertEq(uint8(lens.sleeve(pid, 0).status), uint8(SleeveStatus.Live), "INV-11 passive expert");
+    }
+
     function afterInvariant() public view {
         console2.log("settle", handler.calls("settle"), "reallocate", handler.calls("reallocate"));
         console2.log("nextEpoch", handler.calls("nextEpoch"), "epoch", lens.poolState(pid).epochIndex);
+        console2.log("registerProbation", handler.calls("registerProbation"), "live", lens.poolState(pid).liveCount);
         console2.log("deposit", handler.calls("deposit"), "withdraw", handler.calls("withdraw"));
         console2.log("roundTrip", handler.calls("roundTrip"), "rebalance", handler.calls("rebalance"));
         console2.log("maxReallocDrop", handler.maxReallocDrop(), "maxUnfairDust", handler.maxUnfairDust());

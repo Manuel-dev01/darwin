@@ -29,6 +29,9 @@ contract DarwinExtension is DarwinState {
     using StateLibrary for IPoolManager;
 
     uint16 internal constant MAX_PERF_FEE_BPS = 2000;
+    /// @notice Sleeves ever registered per pool (live, probation and retired). Reallocation walks 2 steps per sleeve
+    ///         with a uint8 cursor, and every settlement scores each one.
+    uint8 internal constant MAX_SLEEVES = 32;
 
     /// @notice Same PoolManager as the hook; immutables live in code, so delegatecall sees this value.
     IPoolManager public immutable poolManager;
@@ -54,7 +57,7 @@ contract DarwinExtension is DarwinState {
                 || cfg.maxOracleDevBps > 10_000 || cfg.floorBps > 10_000 || cfg.initialFee > LPFeeLibrary.MAX_LP_FEE
                 || cfg.maxLive == 0 || cfg.maxLive > 8 || cfg.maxProbation > 4 || cfg.capacityMultiple == 0
                 || cfg.minWidth < key.tickSpacing || cfg.maxWidth < cfg.minWidth || cfg.maxOffset <= 0
-                || cfg.maxValueLossBps > 10_000
+                || cfg.maxValueLossBps > 10_000 || cfg.probationEpochs == 0
         ) revert InvalidConfig();
         _config[id] = cfg;
         _keys[id] = key;
@@ -110,6 +113,7 @@ contract DarwinExtension is DarwinState {
         if (perfFeeBps > MAX_PERF_FEE_BPS) revert PerfFeeTooHigh();
         if (address(strategy).code.length == 0) revert SleeveLogic.StrategyFailed();
         PoolState storage ps = _state[id];
+        if (ps.sleeveCount >= MAX_SLEEVES) revert TooManySleeves();
         sleeveId = ps.sleeveCount++;
         Sleeve storage s = _sleeves[id][sleeveId];
         s.curator = curator;
@@ -169,11 +173,12 @@ contract DarwinExtension is DarwinState {
         );
     }
 
-    /// @notice Raw struct reads for `DarwinLens` (0 = PoolState, 1 = PoolConfig, 2 = Sleeve), ABI-encoded.
+    /// @notice Raw struct reads for `DarwinLens` (0 = PoolState, 1 = PoolConfig, 2 = Sleeve, 3 = Probe), ABI-encoded.
     function lensData(PoolId id, uint8 what, uint8 sleeveId) external view returns (bytes memory) {
-        if (what == LensLogic.POOL_STATE) return LensLogic.encodeState(_state[id]);
-        if (what == LensLogic.POOL_CONFIG) return LensLogic.encodeConfig(_config[id]);
-        return LensLogic.encodeSleeve(_sleeves[id][sleeveId]);
+        if (what == LensLogic.POOL_STATE) return abi.encode(_state[id]);
+        if (what == LensLogic.POOL_CONFIG) return abi.encode(_config[id]);
+        if (what == LensLogic.PROBE) return abi.encode(_probes[id][sleeveId]);
+        return abi.encode(_sleeves[id][sleeveId]);
     }
 
     /// @notice Number of sleeves ever registered in a pool (ids 0 .. n-1).

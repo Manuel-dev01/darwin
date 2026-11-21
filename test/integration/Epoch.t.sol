@@ -256,8 +256,12 @@ contract EpochTest is DarwinTestBase {
         _settleAndReallocate(8);
         Sleeve memory s = lens.sleeve(pid, id);
         assertEq(uint8(s.status), uint8(SleeveStatus.Probation));
-        assertEq(uint256(s.idle0) + s.idle1, 0);
-        assertEq(s.nPos, 0);
+        assertEq(s.weightWad, 0);
+        // D9: it holds only a dust probe (paper trading), never LP capital
+        assertEq(s.nPos, 1);
+        assertEq(s.pos[0].liquidity, 1e4);
+        (uint256 v,,) = ext.sleeveValueAt(pid, id, oracle.price());
+        assertLt(v, 1e6, "probation sleeve holds capital");
     }
 
     /// INV-3 flavour: reallocation does not destroy value beyond placement rounding.

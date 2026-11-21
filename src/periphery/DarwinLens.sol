@@ -2,7 +2,7 @@
 pragma solidity ^0.8.26;
 
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
-import {PoolConfig, PoolState, Sleeve} from "../types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Sleeve, Probe} from "../types/DarwinTypes.sol";
 
 /// @notice The hook's raw read entrypoint.
 interface IDarwinLensSource {
@@ -28,6 +28,11 @@ contract DarwinLens {
 
     function sleeve(PoolId id, uint8 sleeveId) external view returns (Sleeve memory) {
         return abi.decode(hook.lensData(id, 2, sleeveId), (Sleeve));
+    }
+
+    /// @notice A probation sleeve's paper-trading record (virtual position, running reward sums, epochs scored).
+    function probe(PoolId id, uint8 sleeveId) external view returns (Probe memory) {
+        return abi.decode(hook.lensData(id, 3, sleeveId), (Probe));
     }
 
     /// @notice ERC-6909 total supply of a pool's share id.

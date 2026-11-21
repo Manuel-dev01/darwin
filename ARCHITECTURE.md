@@ -60,7 +60,7 @@ flowchart LR
 | `modules/SleeveModule` | Permissionless, rate-limited, guard-railed rebalances. |
 | `modules/EpochModule` | `settleEpoch` (poke, score, allocate) and `reallocate` (batched, cursor-driven capital moves). |
 | `libraries/Tape` | Per-block ring buffer of `(tickCumulative, varianceCumulative)` plus a one-slot boundary sentinel. |
-| `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `TapeLogic`, `LensLogic`, and `HedgeAllocator`. |
+| `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `ProbationLogic`, `TapeLogic`, and `HedgeAllocator`. |
 | `periphery/DarwinLens` | Typed struct getters (pool state, config, sleeves) for front ends and scripts. |
 | `oracle/ChainlinkOracleAdapter` | Two-feed Chainlink adapter: per-feed staleness, decimals read at deploy, L2 sequencer check. It reverts `StaleOracle` instead of returning a bad price. |
 | `strategies/*` | Five curator strategies. Each is a pure proposal function `proposeRanges(poolId, oracleTick, poolTick, tickSpacing)`. |
@@ -113,7 +113,32 @@ stateDiagram-v2
    entries; only liquidity adds and removes touch the PoolManager.
 
 A strategy that reverts, runs out of its 100k gas budget, or proposes an out-of-bounds range is skipped and earns a
-strike. It can never block settlement.
+strike. It can never block settlement. Three strikes retire a sleeve; the passive expert (the lowest-id live sleeve)
+is never retired.
+
+## Probation (paper trading)
+
+A new curator calls `registerSleeve` with a strategy and a stake of vault shares. The sleeve enters **Probation**:
+it gets no LP capital, only a probe.
+
+- **Probe.** At each reallocation the sleeve holds a real position of `1e4` liquidity (dust, a few wei, funded from
+  the buffer in claims) at its strategy's base range. The probe stays in place while the range is unchanged. The dust
+  keeps both range ticks initialized, so the PoolManager tracks `feeGrowthInside` there exactly.
+- **Virtual position.** When reallocation finishes, at the same moment live sleeves snapshot their epoch-start
+  baskets, the probe opens a virtual position of `virtualL` = 0.5% of the active liquidity over the same range. It
+  records the fee growth inside and a virtual basket at the oracle price.
+- **Virtual score.** At settlement the probe earns `virtualL × Δ feeGrowthInside` in virtual fees, and the virtual
+  principal is marked to the oracle. Its return is `r = (V1 − H1) / V0`, exactly the formula live sleeves use.
+- **Accuracy.** A virtual position doesn't dilute the fee growth it earns, so it overestimates an equal real position
+  by about `virtualL / L_inRange`. Sizing against in-range liquidity rather than NAV bounds this error at about 0.5%
+  whatever the range width. `test_probeAccuracyVsEqualRealPosition` measures 0.50% against a counterfactual real
+  position.
+- **Promotion.** At each settlement, after `probationEpochs` scored epochs, a probation sleeve with no strikes is
+  promoted when its clipped rewards beat the passive expert's over the same epochs, after a 20% haircut applied
+  toward minus infinity. It joins that epoch's Hedge update at the floor weight and receives real capital in the
+  same reallocation.
+- **Retirement.** A probation sleeve that isn't promoted by `2 × probationEpochs`, or that collects three strikes, is
+  retired and frees its slot. Up to `maxProbation` sleeves run at once, and a pool holds at most 32 sleeves in total.
 
 ## The tape
 
