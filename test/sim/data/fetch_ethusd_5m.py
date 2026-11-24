@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 API = "https://api.exchange.coinbase.com/products/ETH-USD/candles"
 GRANULARITY = 300  # seconds
 MAX_CANDLES = 300  # per request (API limit)
-USER_AGENT = "darwin-replay-export"
+USER_AGENT = "python-urllib"
 SLEEP_S = 0.4
 
 
@@ -62,11 +62,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("output", help="path of the CSV to write")
     ap.add_argument("--days", type=int, default=30, help="number of days to export (default 30)")
+    ap.add_argument("--end", type=int, default=0, help="last bucket start to export, unix seconds (default: latest)")
     args = ap.parse_args()
 
     now = int(time.time())
     # start of the last *completed* bucket
-    last_bucket = (now // GRANULARITY) * GRANULARITY - GRANULARITY
+    last_bucket = args.end or (now // GRANULARITY) * GRANULARITY - GRANULARITY
     first_bucket = last_bucket - (args.days * 86400 // GRANULARITY - 1) * GRANULARITY
 
     closes = {}  # bucket start -> close string

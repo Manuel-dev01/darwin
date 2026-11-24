@@ -1,0 +1,65 @@
+# Replay results
+
+30 days of 5-minute ETH/USD closes (Coinbase) through the real hook and PoolManager, one-hour epochs. The assumptions are
+listed at the top of `Replay.t.sol` and were fixed before the first run. No gas costs are modelled.
+
+```
+REPLAY=true FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol -vv
+```
+
+Parameters come from the environment: `ETA`, `RHO`, `FLOOR`, `NOISE_BPS` (daily noise volume, as a share of the vault),
+`SEED`, `CSV`, `FROM`, `TO`.
+
+## Method
+
+- **Data.** `ethusd_5m.csv` (Oct 20 to Nov 19 2026, ETH -28%). Parameters were chosen on its first 20 days, but the default
+  settings had already been run on all 30. `ethusd_5m_holdout.csv` (Sep 20 to Oct 20, ETH -7%) was fetched afterwards
+  and run once, after the settings were frozen. Closes were checked against 149 Chainlink rounds: median gap 0.06%.
+- **Settings.** Old: eta 0.2, rho 10 bps, floor 5%. New: eta 3, rho 100 bps, floor 0.5%. A 16-point sweep of eta and rho at
+  the old floor found nothing that convincingly beat equal weights. Two further settings were then derived from the cause
+  (below) and tried on the training data; the new one is the second of those two.
+- **Equal** is the same vault with eta 0.
+
+## A losing curator (tight band, chases every move): final share of capital
+
+| Data | Noise | Old | New |
+|---|---|---|---|
+| Training period, all 30 days | 10% | 19.2% | 10.2% |
+| Training period, all 30 days | 50% | 17.2% | 7.1% |
+| **Holdout** | 10% | 20.2% | **2.2%** |
+| **Holdout** | 50% | 17.7% | **2.9%** |
+
+Why the old settings failed: a 5% floor mixed in every hour erases the allocator's memory in about 20 epochs, and clipping
+rewards at 10 bps truncates the rare, large losses that liquidity providers take.
+
+## Depositor outcome: holdout, vault against HODL over 30 days (bps)
+
+| Seed | Noise | Equal | Old | New |
+|---|---|---|---|---|
+| 1 | 10% | **230** | 186 | 190 |
+| 2 | 10% | **200** | 184 | 182 |
+| 1 | 50% | **648** | 601 | 574 |
+| 2 | 50% | **625** | 588 | 532 |
+
+With the losing curator present, the new settings also trail the old (10% noise: 65 against 84; 50%: 412 against 473).
+
+## What this shows, and what it does not
+
+- **Scoring is accurate.** On the first data set, summed scores match the vault's true markout at the reference price: 458
+  against 483 bps for Darwin, 503 against 516 for equal weights, 700 against 697 for passive only. On the holdout they
+  run 10 to 35 bps below it.
+- **The allocator takes capital from a losing curator**, with the new settings, on data it was not tuned on.
+- **It does not show that the allocator improves depositor returns.** Equal weights did better in all four holdout rows. At
+  50% noise Darwin's weights beat equal weights on their own tape (313 against 246 bps), but concentrating capital in
+  the best curator dilutes that curator's fees, and the gain is lost. At 10% noise there is no gain to lose.
+- **Inventory drift dominates in a falling market.** Over the first 30 days the vault's average ETH share was about 80%, and
+  it finished 486 bps behind HODL while scoring +458. Reallocation never swaps, so a sleeve converted to ETH keeps much of
+  it idle. Per-epoch scores compare against the epoch-start basket and cannot see this.
+- **Passive only finished at +538 bps in that period.** Noise volume here is fixed whatever the depth, which favours thin
+  liquidity: a concentrated book earns the same fees and takes more adverse selection.
+
+## Other scenarios
+
+- **First 30 days, vault against HODL:** new -535, old -486, equal -372, passive only +538 bps.
+- **Synthetic trend then range:** new 178, old 122, equal 174 bps over HODL; 716 epochs in 30 days (old settings).
+- **Oracle outage, 2 hours:** settlement was refused 16 times and resumed by itself (70 epochs in 72 hours, old settings).

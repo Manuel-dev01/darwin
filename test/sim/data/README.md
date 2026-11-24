@@ -33,7 +33,10 @@ From the repo root (Python 3, standard library only):
 python test/sim/data/fetch_ethusd_5m.py test/sim/data/ethusd_5m.csv
 ```
 
-The script walks backwards from the last completed candle in windows of 300 candles. It waits 0.4 s between requests. Because it always fetches the most recent 30 days, a new run produces a different window. Use `--days N` to change the length.
+The script walks backwards from the last completed candle in windows of 300 candles. It waits 0.4 s between requests. Because it always fetches the most recent 30 days, a new run produces a different window. Use `--days N` to change the length and `--end <unix>` to end at a given bucket.
+
+`ethusd_5m_holdout.csv` is the 30 days immediately before (`--end 1792527000`: 2026-09-20T20:15Z to 2026-10-20T20:10Z, 8640 rows,
+no gaps, fetched 2026-11-24). It is the validation window in `RESULTS.md`.
 
 ## Terms
 
