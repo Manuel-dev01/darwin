@@ -6,6 +6,7 @@ fs_permissions = [
     { access = "read-write", path = ".forge-snapshots/" },
     { access = "read", path = "test/sim/data/" },
     { access = "read-write", path = "out/" },
+    { access = "read-write", path = "deployments/" },
 ]
 libs = ["lib"]
 out = "out"

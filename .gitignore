@@ -21,3 +21,6 @@ sizes.json
 .forge-snapshots/*.tmp
 out-*/
 cache-*/
+
+# Broadcast logs stay local; deployments/*.json holds the addresses
+/broadcast/
