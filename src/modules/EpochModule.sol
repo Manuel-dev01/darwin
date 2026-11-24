@@ -9,6 +9,7 @@ import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {DarwinStorage} from "./DarwinStorage.sol";
 import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
 import {EpochLogic} from "../libraries/EpochLogic.sol";
+import {FeeLogic} from "../libraries/FeeLogic.sol";
 
 /// @title EpochModule
 /// @notice The epoch engine. `settleEpoch` pokes every position, scores each sleeve mark-to-oracle against its own
@@ -43,13 +44,24 @@ abstract contract EpochModule is DarwinStorage {
 
         poolManager.unlock(abi.encode(ACTION_SETTLE, abi.encode(key)));
 
-        (uint8[] memory ids, uint64[] memory w, int256[] memory r, uint256 nav) =
-            EpochLogic.scoreAndWeigh(poolManager, id, ps, _config[id], _sleeves[id], _probes[id], sqrtOracle);
+        PoolConfig storage cfg = _config[id];
+        EpochLogic.Settlement memory o =
+            EpochLogic.scoreAndWeigh(poolManager, id, ps, cfg, _sleeves[id], _probes[id], _exits[id], sqrtOracle);
+        // the hook holds every escrowed share; totalShares was already moved by the library
+        if (o.minted != 0) _mint(address(this), shareId(id), o.minted);
+        if (o.burned != 0) _burn(address(this), shareId(id), o.burned);
+
+        (,,, uint24 current) = poolManager.getSlot0(id);
+        uint24 fee = FeeLogic.medianFee(_sleeves[id], o.ids, o.weights, current, cfg.minFee, cfg.maxFee);
+        if (fee != current) {
+            poolManager.updateDynamicLPFee(key, fee);
+            emit PoolFeeUpdated(id, ps.epochIndex, fee);
+        }
         ps.settleSqrtPriceX96 = sqrtOracle;
         ps.phase = Phase.Reallocating;
         ps.cursor = 0;
         ps.nudgedAt = uint64(block.timestamp); // the receiver reallocates right away; nudge only if that stalls
-        emit EpochSettled(id, ps.epochIndex, ids, w, r, nav);
+        emit EpochSettled(id, ps.epochIndex, o.ids, o.weights, o.returnsWad, o.nav);
     }
 
     /// @notice Run up to `maxSteps` reallocation steps (2 per sleeve: release, then fund + re-place).

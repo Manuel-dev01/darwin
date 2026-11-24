@@ -31,6 +31,9 @@ struct PoolConfig {
     uint8 maxProbation;
     uint16 probationEpochs; // epochs a probation sleeve is scored before it can be promoted (retired at 2x unpromoted)
     uint24 initialFee; // initial dynamic LP fee (pips), set in afterInitialize
+    uint24 minFee; // bounds of the curators' fee vote (pips)
+    uint24 maxFee;
+    uint16 minStakeBps; // registration stake floor, as a share of the vault's share supply
     // guardrails (enforced by the hook, never trusted to strategies)
     int24 minWidth; // ticks
     int24 maxWidth; // ticks (full range is always allowed)
@@ -59,7 +62,7 @@ struct Sleeve {
     uint128 hodl0; // epoch-start basket
     uint128 hodl1;
     uint128 startValue; // epoch-start value in token1 units at the oracle price
-    uint128 hwm;
+    uint128 hwm; // high-water mark of `unitWad` (value per unit of capital, so capital flows don't move it)
     int128 cumAlphaWad;
     uint32 epochsScored;
     uint8 strikes;
@@ -67,6 +70,18 @@ struct Sleeve {
     uint64 lastRebalance;
     uint128 targetValue; // reallocation target (token1 units at the settle price), set by settleEpoch
     PositionRef[2] pos; // base + limit
+    uint128 unitWad; // value of one unit of the sleeve's capital; compounds V1 / V0 each epoch (0 = not started)
+    uint128 escrowUnvested; // performance-fee shares still exposed to clawback
+    uint128 escrowVested; // performance-fee shares the curator can claim
+    uint32 vestLeft; // epochs until `escrowUnvested` is fully vested
+    uint24 feeVote; // the curator's pool-fee vote in pips (0 = no vote, counts as the current fee)
+    bool exiting; // curator asked to leave: retired at the next settlement
+}
+
+/// @notice A departed curator's shares (stake + vested fees), claimable after the exit timelock.
+struct ExitClaim {
+    uint128 shares;
+    uint64 unlockAt;
 }
 
 /// @notice Mutable per-pool state.

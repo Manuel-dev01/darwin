@@ -9,7 +9,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 
 import {DarwinState} from "./modules/DarwinState.sol";
-import {PoolConfig, PoolState, Sleeve, SleeveStatus} from "./types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Sleeve, SleeveStatus, Phase, ExitClaim} from "./types/DarwinTypes.sol";
 import {IDarwinStrategy} from "./interfaces/IDarwinStrategy.sol";
 import {Guardrails} from "./libraries/Guardrails.sol";
 import {SleeveLogic} from "./libraries/SleeveLogic.sol";
@@ -29,7 +29,7 @@ contract DarwinExtension is DarwinState {
     using StateLibrary for IPoolManager;
 
     uint16 internal constant MAX_PERF_FEE_BPS = 2000;
-    /// @notice Sleeves ever registered per pool (live, probation and retired). Reallocation walks 2 steps per sleeve
+    /// @notice Sleeve slots per pool (live, probation and retired-not-yet-reused). Reallocation walks 2 steps per sleeve
     ///         with a uint8 cursor, and every settlement scores each one.
     uint8 internal constant MAX_SLEEVES = 32;
 
@@ -57,7 +57,9 @@ contract DarwinExtension is DarwinState {
                 || cfg.maxOracleDevBps > 10_000 || cfg.floorBps > 10_000 || cfg.initialFee > LPFeeLibrary.MAX_LP_FEE
                 || cfg.maxLive == 0 || cfg.maxLive > 8 || cfg.maxProbation > 4 || cfg.capacityMultiple == 0
                 || cfg.minWidth < key.tickSpacing || cfg.maxWidth < cfg.minWidth || cfg.maxOffset <= 0
-                || cfg.maxValueLossBps > 10_000 || cfg.probationEpochs == 0
+                || cfg.maxValueLossBps > 10_000 || cfg.probationEpochs == 0 || cfg.minFee > cfg.initialFee
+                || cfg.maxFee < cfg.initialFee || cfg.maxFee > LPFeeLibrary.MAX_LP_FEE || cfg.minStakeBps == 0
+                || cfg.minStakeBps > 10_000
         ) revert InvalidConfig();
         _config[id] = cfg;
         _keys[id] = key;
@@ -79,8 +81,12 @@ contract DarwinExtension is DarwinState {
         PoolId id = key.toId();
         PoolState storage ps = _state[id];
         if (!ps.initialized) revert PoolNotInitialized();
+        if (ps.phase != Phase.Active) revert NotActive();
+        // id 0 must be a genesis sleeve: the lowest-id live sleeve is the passive expert (uncapped, never retired)
+        if (ps.liveCount == 0) revert NoPassiveExpert();
         if (ps.probationCount >= _config[id].maxProbation) revert TooManySleeves();
         if (stakeShares == 0) revert ZeroStake();
+        if (uint256(stakeShares) * 10_000 < ps.totalShares * _config[id].minStakeBps) revert StakeTooSmall();
         ps.probationCount++;
         sleeveId = _register(id, msg.sender, strategy, perfFeeBps, stakeShares, SleeveStatus.Probation);
     }
@@ -113,15 +119,14 @@ contract DarwinExtension is DarwinState {
         if (perfFeeBps > MAX_PERF_FEE_BPS) revert PerfFeeTooHigh();
         if (address(strategy).code.length == 0) revert SleeveLogic.StrategyFailed();
         PoolState storage ps = _state[id];
-        if (ps.sleeveCount >= MAX_SLEEVES) revert TooManySleeves();
-        sleeveId = ps.sleeveCount++;
+        sleeveId = _slot(id, ps);
         Sleeve storage s = _sleeves[id][sleeveId];
         s.curator = curator;
         s.strategy = strategy;
         s.status = status;
         s.perfFeeBps = perfFeeBps;
         if (stakeShares > 0) {
-            // lock the curator's shares in the hook (exit timelock in the fee module)
+            // lock the shares in the hook; they return to `curator` through the exit timelock
             uint256 sid = shareId(id);
             balanceOf[msg.sender][sid] -= stakeShares;
             balanceOf[address(this)][sid] += stakeShares;
@@ -129,6 +134,85 @@ contract DarwinExtension is DarwinState {
             s.stakeShares = stakeShares;
         }
         emit SleeveRegistered(id, sleeveId, curator, strategy, status);
+    }
+
+    /// @dev A retired, fully drained sleeve's id if there is one (its stake and fees already moved to the curator's
+    ///      exit claim), otherwise a new id. At most maxLive + maxProbation sleeves are in use, so registration can't
+    ///      be exhausted.
+    function _slot(PoolId id, PoolState storage ps) internal returns (uint8 sleeveId) {
+        uint8 n = ps.sleeveCount;
+        for (; sleeveId < n; ++sleeveId) {
+            Sleeve storage s = _sleeves[id][sleeveId];
+            if (s.status == SleeveStatus.Retired && s.nPos == 0 && (s.idle0 | s.idle1) == 0) {
+                delete _sleeves[id][sleeveId];
+                delete _probes[id][sleeveId];
+                return sleeveId;
+            }
+        }
+        if (n >= MAX_SLEEVES) revert TooManySleeves();
+        ps.sleeveCount = n + 1;
+    }
+
+    /*//////////////////////////////////////////////////////////////
+                                CURATORS
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice Vote for the pool's LP fee (pips). At settlement the fee moves to the weight-weighted median of the live
+    ///         curators' votes; 0 withdraws the vote (counts as the current fee).
+    function voteFee(PoolKey calldata key, uint8 sleeveId, uint24 fee) external {
+        PoolId id = key.toId();
+        Sleeve storage s = _curated(id, sleeveId);
+        PoolConfig storage cfg = _config[id];
+        if (fee != 0 && (fee < cfg.minFee || fee > cfg.maxFee)) revert FeeOutOfBounds();
+        s.feeVote = fee;
+        emit FeeVoted(id, sleeveId, fee);
+    }
+
+    /// @notice Ask to leave. At the next settlement the sleeve retires: its capital returns to the vault, unvested fees
+    ///         are burned, and stake plus vested fees become claimable by the curator after the 7-day timelock.
+    function requestCuratorExit(PoolKey calldata key, uint8 sleeveId) external {
+        PoolId id = key.toId();
+        Sleeve storage s = _curated(id, sleeveId);
+        if (sleeveId == 0) revert PassiveExpert(); // id 0 is always the passive expert (see registerSleeve)
+        s.exiting = true;
+        emit CuratorExitRequested(id, sleeveId);
+    }
+
+    /// @notice Pay a sleeve's vested performance-fee shares to its curator.
+    function claimCuratorFees(PoolKey calldata key, uint8 sleeveId) external nonReentrant returns (uint256 shares) {
+        PoolId id = key.toId();
+        Sleeve storage s = _curated(id, sleeveId);
+        shares = s.escrowVested;
+        s.escrowVested = 0;
+        _payShares(id, shares);
+    }
+
+    /// @notice After the timelock: pay a departed curator's stake and vested fees.
+    function claimExit(PoolKey calldata key) external nonReentrant returns (uint256 shares) {
+        PoolId id = key.toId();
+        ExitClaim storage c = _exits[id][msg.sender];
+        if (block.timestamp < c.unlockAt) revert ExitLocked();
+        shares = c.shares;
+        c.shares = 0;
+        _payShares(id, shares);
+    }
+
+    /// @dev The caller's own sleeve, live or on probation.
+    function _curated(PoolId id, uint8 sleeveId) internal view returns (Sleeve storage s) {
+        s = _sleeves[id][sleeveId];
+        if (s.curator != msg.sender || (s.status != SleeveStatus.Live && s.status != SleeveStatus.Probation)) {
+            revert NotCurator();
+        }
+    }
+
+    /// @dev Move shares out of the hook's custody to the caller.
+    function _payShares(PoolId id, uint256 shares) internal {
+        if (shares == 0) revert NothingToClaim();
+        uint256 sid = shareId(id);
+        balanceOf[address(this)][sid] -= shares;
+        balanceOf[msg.sender][sid] += shares;
+        emit Transfer(msg.sender, address(this), msg.sender, sid, shares);
+        emit CuratorClaimed(id, msg.sender, shares);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -181,7 +265,13 @@ contract DarwinExtension is DarwinState {
         return abi.encode(_sleeves[id][sleeveId]);
     }
 
-    /// @notice Number of sleeves ever registered in a pool (ids 0 .. n-1).
+    /// @notice A departed curator's pending shares and when they unlock.
+    function exitClaim(PoolId id, address curator) external view returns (uint128 shares, uint64 unlockAt) {
+        ExitClaim storage c = _exits[id][curator];
+        return (c.shares, c.unlockAt);
+    }
+
+    /// @notice Number of sleeve slots used in a pool (ids 0 .. n-1; retired slots are reused).
     function sleeveCount(PoolId id) external view returns (uint8) {
         return _state[id].sleeveCount;
     }

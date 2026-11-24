@@ -330,8 +330,9 @@ contract ProbationTest is DarwinTestBase {
         assertEq(uint8(lens.sleeve(pid, SPROBE).status), uint8(SleeveStatus.Retired));
         assertEq(lens.poolState(pid).probationCount, 0);
         // the slot is free again
+        uint128 st = uint128(_shares(bob));
         vm.prank(bob);
-        ext.registerSleeve(key, wide, 0, 1);
+        assertEq(ext.registerSleeve(key, wide, 0, st), SPROBE, "retired slot reused");
         assertEq(lens.poolState(pid).probationCount, 1);
     }
 
@@ -371,12 +372,13 @@ contract ProbationTest is DarwinTestBase {
     /// The registry is capped at 32 sleeves (reallocation walks 2 steps per sleeve on a uint8 cursor).
     function test_registrationCappedAt32Sleeves() public {
         h.harnessSetSleeveCount(key, 31);
+        uint128 st = uint128(_shares(bob) / 2);
         vm.prank(bob);
-        ext.registerSleeve(key, wide, 0, 1); // the 32nd
+        ext.registerSleeve(key, wide, 0, st); // the 32nd
         assertEq(lens.poolState(pid).sleeveCount, 32);
         vm.prank(bob);
         vm.expectRevert(DarwinState.TooManySleeves.selector);
-        ext.registerSleeve(key, wide, 0, 1);
+        ext.registerSleeve(key, wide, 0, st);
     }
 
     function _assertClaimsExact() internal view {

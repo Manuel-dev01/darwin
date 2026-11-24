@@ -37,4 +37,12 @@ contract DarwinHookHarness is DarwinHook {
     function harnessSetSleeveCount(PoolKey calldata key, uint8 n) external {
         _state[key.toId()].sleeveCount = n;
     }
+
+    function harnessSetStartValue(PoolKey calldata key, uint8 sleeveId, uint128 v) external {
+        _sleeves[key.toId()][sleeveId].startValue = v;
+    }
+
+    function harnessSetLiveCount(PoolKey calldata key, uint8 n) external {
+        _state[key.toId()].liveCount = n;
+    }
 }

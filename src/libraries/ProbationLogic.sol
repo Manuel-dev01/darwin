@@ -11,11 +11,12 @@ import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {FixedPoint128} from "@uniswap/v4-core/src/libraries/FixedPoint128.sol";
 import {SafeCastLib} from "solady/utils/SafeCastLib.sol";
 
-import {PoolConfig, PoolState, Sleeve, SleeveStatus, Probe, PositionRef} from "../types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Sleeve, SleeveStatus, Probe, PositionRef, ExitClaim} from "../types/DarwinTypes.sol";
 import {IDarwinStrategy} from "../interfaces/IDarwinStrategy.sol";
 import {IDarwinEvents} from "../interfaces/IDarwinEvents.sol";
 import {IRangePreview} from "./EpochLogic.sol";
 import {HedgeAllocator} from "./HedgeAllocator.sol";
+import {FeeLogic} from "./FeeLogic.sol";
 import {SleeveLogic} from "./SleeveLogic.sol";
 import {MarkToOracle} from "./MarkToOracle.sol";
 import {PriceMath} from "./PriceMath.sol";
@@ -50,16 +51,23 @@ library ProbationLogic {
     uint8 internal constant MAX_STRIKES = 3;
     uint8 internal constant RETIRED_STRIKES = 1;
     uint8 internal constant RETIRED_EXPIRED = 2;
+    uint8 internal constant RETIRED_EXIT = 3;
     uint256 internal constant WAD = 1e18;
 
     /*//////////////////////////////////////////////////////////////
                             SETTLE: LIFECYCLE
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice At settlement, before the Hedge update: retire live sleeves with too many strikes (never the passive
-    ///         expert), score every probe, then promote or retire each probation sleeve.
-    /// @param passiveId the passive expert (lowest-id live sleeve)
-    /// @param passiveRWad the passive expert's raw excess return this epoch
+    /// @notice What `lifecycle` needs from settlement.
+    struct Ctx {
+        uint160 sqrtOracle;
+        uint8 passiveId; // the passive expert (lowest-id live sleeve)
+        int256 passiveRWad; // its raw excess return this epoch
+    }
+
+    /// @notice At settlement, before the Hedge update: retire live sleeves with too many strikes or a pending exit
+    ///         (never the passive expert), score every probe, then promote or retire each probation sleeve.
+    /// @return burned unvested fee shares forfeited by departing sleeves
     function lifecycle(
         IPoolManager pm,
         PoolId id,
@@ -67,31 +75,31 @@ library ProbationLogic {
         PoolConfig storage cfg,
         mapping(uint8 => Sleeve) storage sleeves,
         mapping(uint8 => Probe) storage probes,
-        uint160 sqrtOracle,
-        uint8 passiveId,
-        int256 passiveRWad
-    ) public {
+        mapping(address => ExitClaim) storage exits,
+        Ctx memory ctx
+    ) public returns (uint256 burned) {
         uint8 n = ps.sleeveCount;
-        uint32 epoch = ps.epochIndex;
-        int256 passiveR = HedgeAllocator.scaledReward(passiveRWad, cfg.rhoBps);
+        int256 passiveR = HedgeAllocator.scaledReward(ctx.passiveRWad, cfg.rhoBps);
         for (uint8 i; i < n; ++i) {
             Sleeve storage s = sleeves[i];
             if (s.status == SleeveStatus.Live) {
-                if (i != passiveId && s.strikes >= MAX_STRIKES) {
-                    s.status = SleeveStatus.Retired;
-                    ps.liveCount--;
-                    emit IDarwinEvents.SleeveRetired(id, i, epoch, RETIRED_STRIKES);
-                }
+                if (i == ctx.passiveId) continue;
+                if (s.strikes >= MAX_STRIKES) burned += _retire(id, ps, s, exits, i, RETIRED_STRIKES);
+                else if (s.exiting) burned += _retire(id, ps, s, exits, i, RETIRED_EXIT);
                 continue;
             }
             if (s.status != SleeveStatus.Probation) continue;
 
             Probe storage pr = probes[i];
-            if (pr.virtualL != 0) _score(pm, id, s.pos[0], pr, i, epoch, sqrtOracle, passiveR, cfg.rhoBps);
+            if (pr.virtualL != 0) {
+                _score(pm, id, s.pos[0], pr, i, ps.epochIndex, ctx.sqrtOracle, passiveR, cfg.rhoBps);
+            }
             pr.virtualL = 0;
 
             if (s.strikes >= MAX_STRIKES) {
-                _retire(id, ps, s, i, epoch, RETIRED_STRIKES);
+                burned += _retire(id, ps, s, exits, i, RETIRED_STRIKES);
+            } else if (s.exiting) {
+                burned += _retire(id, ps, s, exits, i, RETIRED_EXIT);
             } else if (
                 s.strikes == 0 && pr.epochs >= cfg.probationEpochs && passes(pr.cumVirtualWad, pr.cumPassiveWad)
                     && ps.liveCount < cfg.maxLive
@@ -101,9 +109,9 @@ library ProbationLogic {
                 s.status = SleeveStatus.Live;
                 ps.probationCount--;
                 ps.liveCount++;
-                emit IDarwinEvents.SleevePromoted(id, i, epoch);
+                emit IDarwinEvents.SleevePromoted(id, i, ps.epochIndex);
             } else if (pr.epochs >= uint256(cfg.probationEpochs) * 2) {
-                _retire(id, ps, s, i, epoch, RETIRED_EXPIRED);
+                burned += _retire(id, ps, s, exits, i, RETIRED_EXPIRED);
             }
         }
     }
@@ -114,10 +122,19 @@ library ProbationLogic {
         return cumVirtualWad - abs / 5 > cumPassiveWad;
     }
 
-    function _retire(PoolId id, PoolState storage ps, Sleeve storage s, uint8 i, uint32 epoch, uint8 reason) private {
+    function _retire(
+        PoolId id,
+        PoolState storage ps,
+        Sleeve storage s,
+        mapping(address => ExitClaim) storage exits,
+        uint8 i,
+        uint8 reason
+    ) private returns (uint256 burned) {
+        if (s.status == SleeveStatus.Live) ps.liveCount--;
+        else ps.probationCount--;
         s.status = SleeveStatus.Retired;
-        ps.probationCount--;
-        emit IDarwinEvents.SleeveRetired(id, i, epoch, reason);
+        burned = FeeLogic.depart(ps, s, exits, id, i);
+        emit IDarwinEvents.SleeveRetired(id, i, ps.epochIndex, reason);
     }
 
     /// @dev Score one probe epoch: update the running reward sums and emit the record.

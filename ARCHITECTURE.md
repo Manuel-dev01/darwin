@@ -60,7 +60,7 @@ flowchart LR
 | `modules/SleeveModule` | Permissionless, rate-limited, guard-railed rebalances. |
 | `modules/EpochModule` | `settleEpoch` (poke, score, allocate) and `reallocate` (batched, cursor-driven capital moves). |
 | `libraries/Tape` | Per-block ring buffer of `(tickCumulative, varianceCumulative)` plus a one-slot boundary sentinel. |
-| `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `ProbationLogic`, `TapeLogic`, and `HedgeAllocator`. |
+| `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `ProbationLogic`, `FeeLogic`, `TapeLogic`, and `HedgeAllocator`. |
 | `periphery/DarwinLens` | Typed struct getters (pool state, config, sleeves) for front ends and scripts. |
 | `oracle/ChainlinkOracleAdapter` | Two-feed Chainlink adapter: per-feed staleness, decimals read at deploy, L2 sequencer check. It reverts `StaleOracle` instead of returning a bad price. |
 | `strategies/*` | Five curator strategies. Each is a pure proposal function `proposeRanges(poolId, oracleTick, poolTick, tickSpacing)`. |
@@ -138,7 +138,30 @@ it gets no LP capital, only a probe.
   toward minus infinity. It joins that epoch's Hedge update at the floor weight and receives real capital in the
   same reallocation.
 - **Retirement.** A probation sleeve that isn't promoted by `2 × probationEpochs`, or that collects three strikes, is
-  retired and frees its slot. Up to `maxProbation` sleeves run at once, and a pool holds at most 32 sleeves in total.
+  retired. Up to `maxProbation` sleeves run at once. A retired sleeve is drained at the same epoch's reallocation and
+  its slot is reused, and registration needs a stake of at least `minStakeBps` of the share supply, so the registry
+  can't be filled up. Curators can enter only after the genesis passive sleeve exists, so nobody can take its place.
+
+## Curator economics
+
+- **Performance fee.** `bps × max(0, V1 − max(H1, HWM))`, charged at settlement: only on value above both the sleeve's
+  HODL basket and its high-water mark. Capital moves in and out at every reallocation, so the mark is kept per unit of
+  capital (`unitWad` compounds `V1 / V0`) and flows never move it.
+- **Escrow and vesting.** The fee is minted as vault shares into escrow, priced on payout NAV and rounded for the vault.
+  Each epoch vests `1 / vestLeft` of the unvested balance. One fee vests linearly over 24 epochs; a later fee blends its
+  remaining time in, weighted by shares.
+- **Clawback.** An epoch below HODL burns `bps × (H1 − V1)` worth of unvested escrow, before that epoch's vesting step.
+  Vested shares are never touched.
+- **Stake and exit.** Stake is locked in the hook. `requestCuratorExit` retires the sleeve at the next settlement:
+  capital returns to the vault, unvested fees are burned, and stake plus vested fees become claimable after 7 days.
+- **Fee vote.** Each live curator may vote for the pool's LP fee within `[minFee, maxFee]`. At settlement the fee moves
+  to the weight-weighted median (`updateDynamicLPFee`). A curator who hasn't voted counts as voting for the current
+  fee, so a minority can't move it.
+- **Flows aren't performance.** A withdrawal takes the same slice of a sleeve and of its epoch-start basket, so it
+  never changes a score, a fee or a clawback.
+
+Known limits: a depositor can withdraw just before settlement to avoid that epoch's fee dilution, or deposit just
+before one to share in a clawback. A genesis sleeve's stake is paid by the owner but is returned to the sleeve's curator.
 
 ## The tape
 
@@ -183,6 +206,10 @@ checks after every call:
 | INV-7 | Rebalances lose at most `maxValueLossBps` at the oracle price |
 | INV-8 | Exclusivity: active liquidity is exactly the hook's in-range positions; outside adds revert |
 | INV-9 | Epochs move forward, settle once each, and an Active pool has no reallocation in flight |
+| INV-10 | Probation sleeves hold only dust: zero weight, zero target, at most one probe |
+| INV-11 | Registry: counters match statuses, caps hold, the passive expert stays live |
+| INV-12 | Share custody: the hook holds exactly the stakes, fee escrows and exit claims it owes |
+| INV-13 | A withdrawal never moves a live sleeve's return |
 
 `TinyWithdraw.t.sol` is the Bunni-class case: 10,000 dust withdrawals and deposits against live positions with
 accrued fees. It checks that value per share never falls, the attacker never profits, the honest LP is made whole,

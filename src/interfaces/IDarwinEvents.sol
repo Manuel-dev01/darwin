@@ -34,6 +34,25 @@ interface IDarwinEvents {
     event SleevePromoted(PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex);
 
     /// @notice A sleeve left the tournament. Reason 1: three strikes. Reason 2: probation expired unpromoted.
-    ///         Its capital returns to the buffer at this epoch's reallocation; its stake stays locked.
+    ///         Reason 3: the curator asked to leave. Its capital returns to the buffer at this epoch's reallocation; its
+    ///         stake and vested fees become claimable after the exit timelock, and unvested fees are burned.
     event SleeveRetired(PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex, uint8 reason);
+
+    /// @notice A performance fee was minted into a sleeve's escrow.
+    event PerfFeeAccrued(
+        PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex, uint256 feeValue, uint256 shares
+    );
+
+    /// @notice A losing epoch burned unvested escrow (or a departure forfeited it, with `lossValue` 0).
+    event PerfFeeClawedBack(
+        PoolId indexed poolId, uint8 indexed sleeveId, uint32 indexed epochIndex, uint256 lossValue, uint256 shares
+    );
+
+    /// @notice The curators' weighted-median vote changed the pool's LP fee.
+    event PoolFeeUpdated(PoolId indexed poolId, uint32 indexed epochIndex, uint24 fee);
+
+    event FeeVoted(PoolId indexed poolId, uint8 indexed sleeveId, uint24 fee);
+    event CuratorExitRequested(PoolId indexed poolId, uint8 indexed sleeveId);
+    event ExitCredited(PoolId indexed poolId, address indexed curator, uint256 shares, uint64 unlockAt);
+    event CuratorClaimed(PoolId indexed poolId, address indexed curator, uint256 shares);
 }

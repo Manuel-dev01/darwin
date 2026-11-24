@@ -53,6 +53,7 @@ contract DarwinHandler is Test {
     uint256 public ghostRebalanceLoss; // INV-7: value lost by a rebalance beyond maxValueLossBps
     uint256 public ghostWeightBreach; // INV-4: a settle that broke normalisation, floor or cap
     uint256 public ghostEpochBreach; // INV-9: epoch went backwards or an epoch settled twice
+    uint256 public ghostScoreMoved; // INV-13: a withdrawal changed a live sleeve's return
     uint256 public ghostOutsiderAdded; // INV-8: liquidity added by anyone but the hook
 
     // observed rounding, for the report
@@ -155,6 +156,20 @@ contract DarwinHandler is Test {
         calls["swapNear"]++;
     }
 
+    /// Mean-reverting flow around the oracle: fees without a net move, i.e. alpha for concentrated curators.
+    function churn(uint256 rounds, uint256 width) external {
+        _churn(bound(rounds, 2, 8), int24(int256(bound(width, 10, 120))));
+        calls["churn"]++;
+    }
+
+    function _churn(uint256 rounds, int24 width) internal {
+        int24 o = _oracleTick();
+        for (uint256 i; i < rounds; ++i) {
+            _swapToTick(i % 2 == 0 ? o + width : o - width);
+        }
+        _swapToTick(o);
+    }
+
     /// A large move, often outside the gate and outside the narrow sleeves' ranges.
     function swapFar(int256 offset) external {
         _swapToTick(_oracleTick() + int24(bound(offset, -1500, 1500)));
@@ -183,7 +198,9 @@ contract DarwinHandler is Test {
     function setRange(uint256 which, int256 centre, uint256 halfWidth, bool withLimit) external {
         MockStrategy s = strategies[which % strategies.length];
         int24 o = _oracleTick();
-        int24 c = _align(o + int24(bound(centre, -1300, 1300)));
+        // one in eight may break a guardrail (and earn a strike); the rest are centred near the oracle
+        int256 spread = halfWidth % 8 == 0 ? int256(1300) : int256(60);
+        int24 c = _align(o + int24(bound(centre, -spread, spread)));
         int24 h = _align(int24(int256(bound(halfWidth, 60, 9000))));
         if (h == 0) h = 60;
         int24 bl = c - h;
@@ -233,6 +250,41 @@ contract DarwinHandler is Test {
         } catch {}
     }
 
+    /// Curators vote, ask to leave, and claim. Genesis curators are 0xB and 0xC; entrants are the actors.
+    function curatorAction(uint256 seed, uint24 fee) external {
+        uint8 n = ext.sleeveCount(pid);
+        uint8 i = uint8(seed % n);
+        address cur = lens.sleeve(pid, i).curator;
+        uint256 what = (seed >> 16) % 8;
+        vm.startPrank(cur);
+        if (what < 3) {
+            try ext.voteFee(key, i, uint24(bound(fee, 100, 10_000))) {
+                calls["vote"]++;
+            } catch {}
+        } else if (what < 6) {
+            try ext.claimCuratorFees(key, i) {
+                calls["claimFees"]++;
+            } catch {}
+        } else if (what == 6) {
+            if (i > 2) {
+                try ext.requestCuratorExit(key, i) {
+                    calls["exit"]++;
+                } catch {}
+            }
+        } else {
+            try ext.claimExit(key) {
+                calls["claimExit"]++;
+            } catch {}
+        }
+        vm.stopPrank();
+    }
+
+    /// Time for exit timelocks to open (the epoch engine just sees a long gap).
+    function longWarp() external {
+        clock += 7 days;
+        vm.warp(clock);
+    }
+
     /// INV-8: an outside LP can never add liquidity to a Darwin pool.
     function outsiderAdd(int256 centre) external {
         int24 c = _align(_oracleTick() + int24(bound(centre, -600, 600)));
@@ -251,6 +303,8 @@ contract DarwinHandler is Test {
         PoolState memory ps = lens.poolState(pid);
         if (ps.phase == Phase.Active && ps.endsAt + 1 > clock) clock = ps.endsAt + 1;
         clock += 6 minutes; // a full TWAP window at the arbitraged price
+        // half the epochs are mean-reverting (alpha for concentrated sleeves), half just drift
+        if (stepsSeed % 2 == 0) _churn(6, 60);
         _swapToTick(_oracleTick() + int24(bound(offset, -30, 30)));
         vm.warp(clock);
         this.settle();
@@ -263,8 +317,10 @@ contract DarwinHandler is Test {
     /// INV-4 and INV-9 at settlement.
     function settle() external {
         PoolState memory before = lens.poolState(pid);
+        (uint256 escrow0, uint256 probation0) = _census();
         try hook.settleEpoch(key) {
             calls["settle"]++;
+            _countOutcomes(before, escrow0, probation0);
             PoolState memory ps = lens.poolState(pid);
             if (ps.epochIndex != before.epochIndex || ps.phase != Phase.Reallocating) ghostEpochBreach++;
             if (++settlesPerEpoch[ps.epochIndex] > 1) ghostEpochBreach++;
@@ -298,6 +354,29 @@ contract DarwinHandler is Test {
                                 HELPERS
     //////////////////////////////////////////////////////////////*/
 
+    /// @dev Escrow held across sleeves, and a bitmask of the sleeves on probation.
+    function _census() internal view returns (uint256 escrow, uint256 probation) {
+        uint8 n = ext.sleeveCount(pid);
+        for (uint8 i; i < n; ++i) {
+            Sleeve memory s = lens.sleeve(pid, i);
+            escrow += uint256(s.escrowUnvested) + s.escrowVested;
+            if (s.status == SleeveStatus.Probation) probation |= 1 << i;
+        }
+    }
+
+    /// @dev What settlements did, so the run report shows the interesting paths were reached.
+    function _countOutcomes(PoolState memory before, uint256 escrow0, uint256 probation0) internal {
+        (uint256 escrow1,) = _census();
+        if (escrow1 > escrow0) calls["feeAccrued"]++;
+        if (escrow1 < escrow0) calls["escrowBurned"]++;
+        for (uint8 i; i < before.sleeveCount; ++i) {
+            if (probation0 & (1 << i) == 0) continue;
+            SleeveStatus st = lens.sleeve(pid, i).status;
+            if (st == SleeveStatus.Live) calls["promoted"]++;
+            if (st == SleeveStatus.Retired) calls["probationEnded"]++;
+        }
+    }
+
     function actorCount() external view returns (uint256) {
         return actors.length;
     }
@@ -314,14 +393,39 @@ contract DarwinHandler is Test {
             t1 += s1;
             nPos += lens.sleeve(pid, i).nPos;
         }
+        int256[] memory scores = _scores(ps.sleeveCount);
         vm.prank(who);
         try hook.withdraw(key, shares, 0, 0, who) returns (uint256 o0, uint256 o1) {
             calls["withdraw"]++;
+            _checkScores(scores);
             // pro-rata slice of each token's total; each position slice may round up by 1 wei against the view
             uint256 tol = nPos + 1;
             _fairness(o0, t0 * shares / supply, tol);
             _fairness(o1, t1 * shares / supply, tol);
         } catch {}
+    }
+
+    /// @dev Each live sleeve's running excess return (WAD) at the oracle; 0 for sleeves too small to measure.
+    function _scores(uint8 n) internal view returns (int256[] memory r) {
+        r = new int256[](n);
+        uint160 p = oracle.price();
+        for (uint8 i; i < n; ++i) {
+            Sleeve memory s = lens.sleeve(pid, i);
+            if (s.status != SleeveStatus.Live || s.startValue < 1e15) continue;
+            (uint256 v,,) = ext.sleeveValueAt(pid, i, p);
+            r[i] = (int256(v) - int256(PriceMath.value(s.hodl0, s.hodl1, p))) * 1e18 / int256(uint256(s.startValue));
+        }
+    }
+
+    /// @dev A withdrawal leaves every return unchanged up to a few wei of rounding on the remaining capital.
+    function _checkScores(int256[] memory before) internal {
+        int256[] memory now_ = _scores(uint8(before.length));
+        for (uint8 i; i < before.length; ++i) {
+            if (now_[i] == 0 && lens.sleeve(pid, i).startValue < 1e15) continue;
+            int256 d = now_[i] - before[i];
+            if (d < 0) d = -d;
+            if (d > 1e6 && uint256(d) > ghostScoreMoved) ghostScoreMoved = uint256(d);
+        }
     }
 
     function _fairness(uint256 out, uint256 slice, uint256 tol) internal {

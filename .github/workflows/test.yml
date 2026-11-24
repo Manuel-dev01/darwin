@@ -54,7 +54,7 @@ jobs:
         run: forge test -vvv
 
   invariants:
-    name: Invariant gate (INV-1...9, 512 x 100)
+    name: Invariant gate (INV-1...13, 512 x 100)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

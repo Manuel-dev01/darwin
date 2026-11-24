@@ -58,7 +58,7 @@ contract DarwinInvariants is DarwinTestBase {
         strats[1] = wide;
         handler = new DarwinHandler(hook, lens, poolManager, oracle, key, actors, strats, T0);
 
-        bytes4[] memory sel = new bytes4[](15);
+        bytes4[] memory sel = new bytes4[](18);
         sel[0] = DarwinHandler.deposit.selector;
         sel[1] = DarwinHandler.withdraw.selector;
         sel[2] = DarwinHandler.withdrawTiny.selector;
@@ -74,6 +74,9 @@ contract DarwinInvariants is DarwinTestBase {
         sel[12] = DarwinHandler.reallocate.selector;
         sel[13] = DarwinHandler.nextEpoch.selector;
         sel[14] = DarwinHandler.registerProbation.selector;
+        sel[15] = DarwinHandler.curatorAction.selector;
+        sel[16] = DarwinHandler.longWarp.selector;
+        sel[17] = DarwinHandler.churn.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
         targetContract(address(handler));
     }
@@ -105,6 +108,7 @@ contract DarwinInvariants is DarwinTestBase {
         for (uint256 i; i < actors.length; ++i) {
             sum += hook.balanceOf(actors[i], id);
         }
+        sum += hook.balanceOf(address(0xA), id) + hook.balanceOf(address(0xB), id) + hook.balanceOf(address(0xC), id);
         assertEq(sum, lens.poolState(pid).totalShares, "INV-3 supply");
         assertEq(handler.ghostReallocDrop(), 0, "INV-3 reallocation lost NAV");
     }
@@ -194,9 +198,42 @@ contract DarwinInvariants is DarwinTestBase {
         assertEq(uint8(lens.sleeve(pid, 0).status), uint8(SleeveStatus.Live), "INV-11 passive expert");
     }
 
+    /// INV-12: share custody: the hook holds exactly the stakes, fee escrows and exit claims it owes.
+    function invariant_INV12_shareCustody() public view {
+        PoolState memory ps = lens.poolState(pid);
+        uint256 owed;
+        for (uint8 i; i < ps.sleeveCount; ++i) {
+            Sleeve memory s = lens.sleeve(pid, i);
+            owed += uint256(s.stakeShares) + s.escrowUnvested + s.escrowVested;
+            assertLe(s.vestLeft, 24, "INV-12 vesting clock");
+            if (s.escrowUnvested > 0) assertGt(s.vestLeft, 0, "INV-12 unvested without a clock");
+            if (s.status == SleeveStatus.Retired) {
+                assertEq(uint256(s.stakeShares) + s.escrowUnvested + s.escrowVested, 0, "INV-12 retired sleeve owed");
+            }
+        }
+        for (uint256 i; i < actors.length; ++i) {
+            (uint128 c,) = ext.exitClaim(pid, actors[i]);
+            owed += c;
+        }
+        for (uint160 g = 0xA; g <= 0xC; ++g) {
+            (uint128 c,) = ext.exitClaim(pid, address(g));
+            owed += c;
+        }
+        assertEq(hook.balanceOf(address(hook), hook.shareId(pid)), owed, "INV-12 custody");
+    }
+
+    /// INV-13: depositor flows never move a curator's score.
+    function invariant_INV13_flowsDoNotMoveScores() public view {
+        assertEq(handler.ghostScoreMoved(), 0, "INV-13");
+    }
+
     function afterInvariant() public view {
         console2.log("settle", handler.calls("settle"), "reallocate", handler.calls("reallocate"));
         console2.log("nextEpoch", handler.calls("nextEpoch"), "epoch", lens.poolState(pid).epochIndex);
+        console2.log("vote", handler.calls("vote"), "claimFees", handler.calls("claimFees"));
+        console2.log("feeAccrued", handler.calls("feeAccrued"), "escrowBurned", handler.calls("escrowBurned"));
+        console2.log("promoted", handler.calls("promoted"), "probationEnded", handler.calls("probationEnded"));
+        console2.log("exit", handler.calls("exit"), "claimExit", handler.calls("claimExit"));
         console2.log("registerProbation", handler.calls("registerProbation"), "live", lens.poolState(pid).liveCount);
         console2.log("deposit", handler.calls("deposit"), "withdraw", handler.calls("withdraw"));
         console2.log("roundTrip", handler.calls("roundTrip"), "rebalance", handler.calls("rebalance"));

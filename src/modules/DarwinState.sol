@@ -7,7 +7,7 @@ import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Ownable} from "solady/auth/Ownable.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 
-import {PoolConfig, PoolState, Sleeve, SleeveStatus, Probe} from "../types/DarwinTypes.sol";
+import {PoolConfig, PoolState, Sleeve, SleeveStatus, Probe, ExitClaim} from "../types/DarwinTypes.sol";
 import {IDarwinEvents} from "../interfaces/IDarwinEvents.sol";
 import {IDarwinStrategy} from "../interfaces/IDarwinStrategy.sol";
 import {Tape} from "../libraries/Tape.sol";
@@ -40,6 +40,13 @@ abstract contract DarwinState is ERC6909, Ownable, ReentrancyGuardTransient, IDa
     error PerfFeeTooHigh();
     error NotGenesis();
     error ZeroStake();
+    error StakeTooSmall();
+    error NoPassiveExpert();
+    error NotCurator();
+    error FeeOutOfBounds();
+    error PassiveExpert();
+    error ExitLocked();
+    error NothingToClaim();
 
     /*//////////////////////////////////////////////////////////////
                                 EVENTS
@@ -81,6 +88,7 @@ abstract contract DarwinState is ERC6909, Ownable, ReentrancyGuardTransient, IDa
     mapping(PoolId => Tape.State) internal _tape;
     mapping(PoolId => Tape.Sentinel) internal _sentinel;
     mapping(PoolId => mapping(uint8 => Probe)) internal _probes;
+    mapping(PoolId => mapping(address => ExitClaim)) internal _exits;
 
     /// @dev Unlock router actions.
     uint8 internal constant ACTION_DEPOSIT = 1;

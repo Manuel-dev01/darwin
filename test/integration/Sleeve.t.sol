@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {stdError} from "forge-std/StdError.sol";
 import {IERC20} from "forge-std/interfaces/IERC20.sol";
 import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
@@ -96,8 +97,14 @@ contract SleeveTest is DarwinTestBase {
                               REGISTRATION
     //////////////////////////////////////////////////////////////*/
 
+    /// Curators can only enter once the passive expert exists.
+    function _seedPassive() internal returns (uint128 stake) {
+        ext.registerGenesisSleeve(key, address(0xA), strat, 0, 0);
+        stake = uint128(_shares(alice) / 10);
+    }
+
     function test_registerSleeveEntersProbationAndLocksStake() public {
-        uint256 stake = _shares(alice) / 10;
+        uint256 stake = _seedPassive();
         vm.prank(alice);
         uint8 id = ext.registerSleeve(key, strat, 1500, uint128(stake));
         Sleeve memory s = lens.sleeve(pid, id);
@@ -109,31 +116,36 @@ contract SleeveTest is DarwinTestBase {
     }
 
     function test_registerRejectsHighPerfFee() public {
+        uint128 stake = _seedPassive();
         vm.prank(alice);
         vm.expectRevert(DarwinState.PerfFeeTooHigh.selector);
-        ext.registerSleeve(key, strat, 2001, 1e6);
+        ext.registerSleeve(key, strat, 2001, stake);
     }
 
     function test_registerRejectsNonContractStrategy() public {
+        uint128 stake = _seedPassive();
         vm.prank(alice);
         vm.expectRevert(SleeveLogic.StrategyFailed.selector);
-        ext.registerSleeve(key, MockStrategy(address(0xdead)), 100, 1e6);
+        ext.registerSleeve(key, MockStrategy(address(0xdead)), 100, stake);
     }
 
     function test_registerRejectsStakeAboveBalance() public {
+        uint128 stake = _seedPassive();
+        assertEq(_shares(bob), 0);
         vm.prank(bob);
-        vm.expectRevert();
-        ext.registerSleeve(key, strat, 100, 1);
+        vm.expectRevert(stdError.arithmeticError);
+        ext.registerSleeve(key, strat, 100, stake);
     }
 
     function test_probationCapEnforced() public {
+        uint128 stake = _seedPassive();
         for (uint256 i; i < 4; ++i) {
             vm.prank(alice);
-            ext.registerSleeve(key, strat, 100, 1e6);
+            ext.registerSleeve(key, strat, 100, stake);
         }
         vm.prank(alice);
         vm.expectRevert(DarwinState.TooManySleeves.selector);
-        ext.registerSleeve(key, strat, 100, 1e6);
+        ext.registerSleeve(key, strat, 100, stake);
     }
 
     function test_genesisOnlyOwner() public {
@@ -210,8 +222,9 @@ contract SleeveTest is DarwinTestBase {
     }
 
     function test_rebalanceRequiresLiveSleeve() public {
+        uint128 stake = _seedPassive();
         vm.prank(alice);
-        uint8 id = ext.registerSleeve(key, strat, 100, 1e6);
+        uint8 id = ext.registerSleeve(key, strat, 100, stake);
         vm.expectRevert(SleeveModule.NotLive.selector);
         hook.rebalanceSleeve(key, id);
     }
