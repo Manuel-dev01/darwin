@@ -58,7 +58,7 @@ flowchart LR
 | `modules/DarwinState` | Every storage variable, error and event. The hook and the extension both inherit exactly this, so they share one layout. |
 | `modules/VaultModule` | ERC-6909 vault shares (`id = uint256(poolId)`). Oracle-valued deposits priced on payout NAV; pro-rata, in-kind withdrawals that never read the oracle. |
 | `modules/SleeveModule` | Permissionless, rate-limited, guard-railed rebalances. |
-| `modules/EpochModule` | `settleEpoch` (poke, score, allocate) and `reallocate` (batched, cursor-driven capital moves). |
+| `modules/EpochModule` | `settleEpoch` (score, charge fees, allocate) and `reallocate` (batched, cursor-driven capital moves). |
 | `libraries/Tape` | Per-block ring buffer of `(tickCumulative, varianceCumulative)` plus a one-slot boundary sentinel. |
 | `libraries/*Logic` | Linked libraries that run by `DELEGATECALL` in the hook's context, keeping the hook under the EIP-170 limit: `SleeveLogic`, `VaultLogic`, `EpochLogic`, `ProbationLogic`, `FeeLogic`, `TapeLogic`, and `HedgeAllocator`. |
 | `periphery/DarwinLens` | Typed struct getters (pool state, config, sleeves) for front ends and scripts. |
@@ -103,7 +103,7 @@ stateDiagram-v2
     Reallocating --> Active: last step<br/>snapshot HODL baskets, epoch += 1
 ```
 
-1. **Settle.** Pokes every position to collect fees, then scores each live sleeve:
+1. **Settle.** Scores each live sleeve (uncollected fees included, without touching a position):
    `r = (V1 − H1) / V0`, where `V1` is the sleeve's value at the oracle price now, `H1` is its epoch-start basket at
    the same price, and `V0` is its epoch-start value. Pool-price manipulation therefore cannot move a score.
 2. **Allocate.** A Hedge (multiplicative-weights) update over clipped returns, with an exploration floor and capacity

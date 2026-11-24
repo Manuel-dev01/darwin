@@ -18,5 +18,7 @@
   "reactive": {
     "chainId": 5318007,
     "rsc": "0xE675950793de5cb3364398be43CecEFC83393353"
-  }
+  },
+  "commit": "1c498e7",
+  "hookBytes": 19519
 }

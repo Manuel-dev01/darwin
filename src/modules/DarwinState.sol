@@ -47,6 +47,7 @@ abstract contract DarwinState is ERC6909, Ownable, ReentrancyGuardTransient, IDa
     error PassiveExpert();
     error ExitLocked();
     error NothingToClaim();
+    error PoolManagerUnlocked();
 
     /*//////////////////////////////////////////////////////////////
                                 EVENTS
@@ -94,8 +95,7 @@ abstract contract DarwinState is ERC6909, Ownable, ReentrancyGuardTransient, IDa
     uint8 internal constant ACTION_DEPOSIT = 1;
     uint8 internal constant ACTION_WITHDRAW = 2;
     uint8 internal constant ACTION_REBALANCE = 3;
-    uint8 internal constant ACTION_SETTLE = 4;
-    uint8 internal constant ACTION_REALLOCATE = 5;
+    uint8 internal constant ACTION_REALLOCATE = 4;
 
     /*//////////////////////////////////////////////////////////////
                                 HELPERS

@@ -21,7 +21,7 @@ import {IOracleAdapter} from "../../src/interfaces/IOracleAdapter.sol";
 import {IDarwinEvents} from "../../src/interfaces/IDarwinEvents.sol";
 import {Sleeve, SleeveStatus, Phase} from "../../src/types/DarwinTypes.sol";
 
-/// @notice Epoch lifecycle: settle (poke, score, Hedge weights) and batched claims-only reallocation.
+/// @notice Epoch lifecycle: settle (score, Hedge weights) and batched claims-only reallocation.
 contract EpochTest is DarwinTestBase {
     using StateLibrary for IPoolManager;
 
@@ -347,6 +347,32 @@ contract EpochTest is DarwinTestBase {
                 (,, r,) = abi.decode(logs[i].data, (uint8[], uint64[], int256[], uint256));
             }
         }
+    }
+
+    /// Settlement never runs inside someone else's unlock, where prices and balances are mid-flight.
+    function test_settleRefusedInsideAnUnlock() public {
+        vm.expectRevert(DarwinState.PoolManagerUnlocked.selector);
+        poolManager.unlock("");
+    }
+
+    function unlockCallback(bytes calldata) external returns (bytes memory) {
+        hook.settleEpoch(key);
+        return "";
+    }
+
+    /// Settlement leaves fees in the positions; they still count in NAV, and leave with withdrawals.
+    function test_uncollectedFeesSurviveSettlement() public {
+        _settleAndReallocate(6);
+        _churn(8);
+        uint160 p = oracle.price();
+        uint256 nav = ext.navAt(pid, p);
+        vm.warp(1_000_000 + 2 hours);
+        hook.settleEpoch(key);
+        assertEq(ext.navAt(pid, p), nav, "settlement moved NAV");
+        while (!hook.reallocate(key, 6)) {}
+        (uint256 o0, uint256 o1) = _withdraw(alice, _shares(alice));
+        assertApproxEqRel(PriceMath.value(o0, o1, p), nav, 0.002e18, "fees lost on the way out");
+        _assertClaimsExact();
     }
 
     function test_registerSleeveRequiresStake() public {

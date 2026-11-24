@@ -8,7 +8,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 /// @dev Each call validates its own preconditions (time, phase, oracle freshness, rate limits) and reverts otherwise,
 ///      so a keeper can never force a premature or repeated action; it can only save everyone the gas of waiting.
 interface IDarwinAutomation {
-    /// @notice Settle the ended epoch: poke positions, score sleeves, update weights. Moves the pool to Reallocating.
+    /// @notice Settle the ended epoch: score sleeves, charge fees, update weights. Moves the pool to Reallocating.
     function settleEpoch(PoolKey calldata key) external;
 
     /// @notice Run up to `maxSleeves` reallocation steps; returns true when reallocation has finished.

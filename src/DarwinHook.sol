@@ -181,10 +181,6 @@ contract DarwinHook is VaultModule, SleeveModule, EpochModule, IUnlockCallback, 
             _unlockReallocate(payload);
             return "";
         }
-        if (action == ACTION_SETTLE) {
-            _unlockSettle(payload);
-            return "";
-        }
         revert UnknownAction();
     }
 }

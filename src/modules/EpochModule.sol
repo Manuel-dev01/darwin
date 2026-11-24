@@ -5,6 +5,7 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {TransientStateLibrary} from "@uniswap/v4-core/src/libraries/TransientStateLibrary.sol";
 
 import {DarwinStorage} from "./DarwinStorage.sol";
 import {PoolConfig, PoolState, Phase} from "../types/DarwinTypes.sol";
@@ -12,13 +13,14 @@ import {EpochLogic} from "../libraries/EpochLogic.sol";
 import {FeeLogic} from "../libraries/FeeLogic.sol";
 
 /// @title EpochModule
-/// @notice The epoch engine. `settleEpoch` pokes every position, scores each sleeve mark-to-oracle against its own
+/// @notice The epoch engine. `settleEpoch` scores each sleeve mark-to-oracle against its own
 ///         epoch-start HODL basket and updates Hedge weights; `reallocate` then moves capital toward the new targets
 ///         in batches. Both are permissionless and self-gating, so any keeper (the Reactive callback receiver, a bot,
 ///         anyone) can drive them but none can force a premature or repeated action.
 abstract contract EpochModule is DarwinStorage {
     using PoolIdLibrary for PoolKey;
     using StateLibrary for IPoolManager;
+    using TransientStateLibrary for IPoolManager;
 
     error EpochNotOver();
     error NotReallocating();
@@ -40,9 +42,9 @@ abstract contract EpochModule is DarwinStorage {
         if (!ps.initialized) revert PoolNotInitialized();
         if (ps.phase != Phase.Active) revert NotActive();
         if (ps.epochIndex != 0 && block.timestamp < ps.endsAt) revert EpochNotOver();
+        // never score inside someone else's flash-accounting session
+        if (poolManager.isUnlocked()) revert PoolManagerUnlocked();
         (uint160 sqrtOracle,) = _gate(id, true);
-
-        poolManager.unlock(abi.encode(ACTION_SETTLE, abi.encode(key)));
 
         PoolConfig storage cfg = _config[id];
         EpochLogic.Settlement memory o =
@@ -92,14 +94,6 @@ abstract contract EpochModule is DarwinStorage {
             done = true;
         }
         emit ReallocationStep(id, index, uint8(to), done);
-    }
-
-    function _unlockSettle(bytes memory payload) internal {
-        PoolKey memory key = abi.decode(payload, (PoolKey));
-        PoolId id = key.toId();
-        EpochLogic.pokeAll(poolManager, key, _sleeves[id], _state[id].sleeveCount);
-        _settleNetWithClaims(key.currency0);
-        _settleNetWithClaims(key.currency1);
     }
 
     function _unlockReallocate(bytes memory payload) internal {

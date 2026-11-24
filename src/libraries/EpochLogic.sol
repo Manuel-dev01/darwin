@@ -29,7 +29,7 @@ interface IRangePreview {
 }
 
 /// @title EpochLogic
-/// @notice External (linked) library for the epoch engine: poke, score, Hedge weights, and the two-phase
+/// @notice External (linked) library for the epoch engine: score, fees, Hedge weights, and the two-phase
 ///         reallocation. Runs by DELEGATECALL in the hook's context (`address(this)` is the hook).
 /// @dev Reallocation is a cursor over 2n steps: steps [0, n) release value from over-target sleeves into the buffer,
 ///      steps [n, 2n) fund under-target sleeves from the buffer and re-place them at their strategy's ranges. Value
@@ -62,37 +62,11 @@ library EpochLogic {
                                  SETTLE
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Inside unlock: collect every position's fees into its sleeve's idle claims (zero-liquidity poke).
-    function pokeAll(IPoolManager pm, PoolKey memory key, mapping(uint8 => Sleeve) storage sleeves, uint8 n) public {
-        for (uint8 i; i < n; ++i) {
-            Sleeve storage s = sleeves[i];
-            uint256 f0;
-            uint256 f1;
-            for (uint256 j; j < s.nPos; ++j) {
-                if (s.pos[j].liquidity == 0) continue;
-                (BalanceDelta d,) = pm.modifyLiquidity(
-                    key,
-                    ModifyLiquidityParams({
-                        tickLower: s.pos[j].tickLower,
-                        tickUpper: s.pos[j].tickUpper,
-                        liquidityDelta: 0,
-                        salt: bytes32(uint256(i))
-                    }),
-                    ""
-                );
-                f0 += uint256(int256(d.amount0()));
-                f1 += uint256(int256(d.amount1()));
-            }
-            if (f0 | f1 != 0) {
-                s.idle0 = (uint256(s.idle0) + f0).toUint128();
-                s.idle1 = (uint256(s.idle1) + f1).toUint128();
-            }
-        }
-    }
-
     /// @notice Score every live sleeve against its epoch-start HODL basket, run probation and retirement, settle
     ///         performance fees, update Hedge weights and set targets.
-    /// @dev r_i = (V1 - H1) / V0 where V1 is the sleeve value at the oracle price now, H1 the epoch-start basket
+    /// @dev Read-only against the PoolManager: V1 counts uncollected fees exactly as they would be paid, so positions are
+    ///      not poked (that alone cost 1.6M gas for a full pool). Fees are swept when a position next moves.
+    ///      r_i = (V1 - H1) / V0 where V1 is the sleeve value at the oracle price now, H1 the epoch-start basket
     ///      valued at the same price, V0 the epoch-start value. Capacity: a staked sleeve's weight is capped at
     ///      k x (value of its stake) / NAV; unstaked (genesis) sleeves are uncapped. The lowest-id live sleeve is the
     ///      passive expert (index 0 for the allocator).
