@@ -305,6 +305,50 @@ contract EpochTest is DarwinTestBase {
         return PriceMath.value(t0, t1, p);
     }
 
+    /// Scores measure curators, not depositor flows: a mid-epoch withdrawal takes the same slice of a sleeve and of its
+    /// epoch-start basket, so every sleeve's return is the same as without it.
+    function test_withdrawalDoesNotMoveScores() public {
+        _settleAndReallocate(6);
+        _churn(6);
+        vm.warp(1_000_000 + 2 hours);
+        uint256 snap = vm.snapshotState();
+        int256[] memory base = _settleReturns();
+        assertGt(base[1], 0, "no signal to protect");
+
+        vm.revertToState(snap);
+        _withdraw(alice, _shares(alice) * 3 / 10);
+        int256[] memory flowed = _settleReturns();
+        for (uint256 i; i < base.length; ++i) {
+            assertApproxEqAbs(flowed[i], base[i], 1e6, "withdrawal moved a score");
+        }
+        _assertClaimsExact();
+    }
+
+    /// Reallocation targets shrink with a withdrawal made between settlement and reallocation.
+    function test_withdrawalDuringReallocationScalesTargets() public {
+        hook.settleEpoch(key);
+        uint128 before = lens.sleeve(pid, sN).targetValue;
+        _withdraw(alice, _shares(alice) / 2);
+        assertApproxEqRel(lens.sleeve(pid, sN).targetValue, before / 2, 1e6, "target not scaled");
+        while (!hook.reallocate(key, 6)) {}
+        uint256 nav = ext.navAt(pid, oracle.price());
+        for (uint8 i; i < 3; ++i) {
+            (uint256 v,,) = ext.sleeveValueAt(pid, i, oracle.price());
+            assertApproxEqRel(v, nav / 3, 0.002e18, "later sleeves starved");
+        }
+    }
+
+    function _settleReturns() internal returns (int256[] memory r) {
+        vm.recordLogs();
+        hook.settleEpoch(key);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == EpochModule.EpochSettled.selector) {
+                (,, r,) = abi.decode(logs[i].data, (uint8[], uint64[], int256[], uint256));
+            }
+        }
+    }
+
     function test_registerSleeveRequiresStake() public {
         vm.prank(alice);
         vm.expectRevert();

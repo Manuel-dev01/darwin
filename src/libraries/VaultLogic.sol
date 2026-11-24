@@ -59,6 +59,12 @@ library VaultLogic {
         }
         s.idle0 = idle0.toUint128();
         s.idle1 = idle1.toUint128();
+        // Scores measure the curator, not depositor flows: the epoch-start basket, its value and the reallocation
+        // target shrink by the same slice. Otherwise every withdrawal would be scored as a loss.
+        s.hodl0 -= uint128(ShareMath.portion(s.hodl0, shares, supply));
+        s.hodl1 -= uint128(ShareMath.portion(s.hodl1, shares, supply));
+        s.startValue -= uint128(ShareMath.portion(s.startValue, shares, supply));
+        s.targetValue -= uint128(ShareMath.portion(s.targetValue, shares, supply));
     }
 
     /// @notice Token totals across sleeves at `sqrtPriceX96`: idle + position principal + uncollected fees.
