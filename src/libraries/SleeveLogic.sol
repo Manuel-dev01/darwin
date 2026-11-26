@@ -54,6 +54,10 @@ library SleeveLogic {
 
     /// @notice Rebalance body (inside unlock): remove everything, place base + limit from idle at the pool price, and
     ///         check value conservation at the oracle price. Settlement is left to the caller.
+    /// @dev When the strategy leaves the limit slot empty and `remainderWidth` is set, the leftover the base could not
+    ///      use goes into a one-sided range of that width next to the pool price instead of sitting idle: surplus token0
+    ///      just above the price, surplus token1 just below. It earns fees and converts back toward balance when the
+    ///      price returns. A full-range base (the passive benchmark) is left as it is.
     function rebalance(
         IPoolManager pm,
         PoolKey memory key,
@@ -62,7 +66,8 @@ library SleeveLogic {
         IDarwinStrategy.RangeProposal memory r,
         uint160 sqrtPool,
         uint160 sqrtOracle,
-        uint16 maxValueLossBps
+        uint16 maxValueLossBps,
+        int24 remainderWidth
     ) public {
         removeAll(pm, key, s, salt);
         uint256 before = PriceMath.value(s.idle0, s.idle1, sqrtOracle);
@@ -71,6 +76,9 @@ library SleeveLogic {
         if (_place(pm, key, s, salt, sqrtPool, r.baseLower, r.baseUpper, 0) > 0) n = 1;
         if (r.limitLower != r.limitUpper) {
             if (_place(pm, key, s, salt, sqrtPool, r.limitLower, r.limitUpper, n) > 0) n++;
+        } else if (remainderWidth != 0 && !Guardrails.isFullRange(r.baseLower, r.baseUpper, key.tickSpacing)) {
+            (int24 lower, int24 upper) = remainderRange(s.idle0, s.idle1, sqrtPool, key.tickSpacing, remainderWidth);
+            if (lower < upper && _place(pm, key, s, salt, sqrtPool, lower, upper, n) > 0) n++;
         }
         s.nPos = n;
 
@@ -98,6 +106,31 @@ library SleeveLogic {
         if (!ok || len != 128) revert StrategyFailed();
         r = abi.decode(ret, (IDarwinStrategy.RangeProposal)); // validates int24 words
         Guardrails.checkProposal(r, oracleTick, g);
+    }
+
+    /// @notice The one-sided range for a leftover (idle0, idle1) at `sqrtPool`: `width` ticks starting one spacing above
+    ///         the pool's spacing bucket when token0 is the larger leftover by value, else ending at its floor. Returns an
+    ///         empty range (lower == upper) if it would leave the usable tick range.
+    function remainderRange(uint256 idle0, uint256 idle1, uint160 sqrtPool, int24 ts, int24 width)
+        internal
+        pure
+        returns (int24 lower, int24 upper)
+    {
+        int256 tick = TickMath.getTickAtSqrtPrice(sqrtPool);
+        int256 floored = tick / ts;
+        if (tick < 0 && tick % ts != 0) floored--;
+        floored *= ts;
+        int256 lo;
+        int256 hi;
+        if (PriceMath.token0InToken1(idle0, sqrtPool) >= idle1) {
+            lo = floored + ts; // sqrtPool < sqrt(lower): token0 only
+            hi = lo + width;
+        } else {
+            hi = floored; // sqrtPool >= sqrt(upper): token1 only
+            lo = hi - width;
+        }
+        if (lo < TickMath.minUsableTick(ts) || hi > TickMath.maxUsableTick(ts)) return (0, 0);
+        return (int24(lo), int24(hi));
     }
 
     function _place(

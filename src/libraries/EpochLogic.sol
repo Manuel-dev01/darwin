@@ -310,7 +310,9 @@ library EpochLogic {
         try IRangePreview(address(this)).previewRanges(id, i, sqrtOracle) returns (
             IDarwinStrategy.RangeProposal memory r
         ) {
-            SleeveLogic.rebalance(pm, key, s, bytes32(uint256(i)), r, sqrtPool, sqrtOracle, cfg.maxValueLossBps);
+            SleeveLogic.rebalance(
+                pm, key, s, bytes32(uint256(i)), r, sqrtPool, sqrtOracle, cfg.maxValueLossBps, cfg.remainderWidth
+            );
             s.lastRebalance = uint64(block.timestamp);
         } catch {
             SleeveLogic.removeAll(pm, key, s, bytes32(uint256(i)));

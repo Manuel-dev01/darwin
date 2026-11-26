@@ -40,6 +40,7 @@ struct PoolConfig {
     int24 maxOffset; // max distance of a range's centre (base) or near edge (limit) from the oracle tick
     uint32 minRebalanceInterval; // seconds between rebalances of one sleeve
     uint16 maxValueLossBps; // value conservation: V_after >= V_before * (1 - eps)
+    int24 remainderWidth; // ticks; an unused limit slot takes the sleeve's leftover in a one-sided range (0 = off)
 }
 
 /// @notice A hook-owned liquidity position. The PoolManager salt is `bytes32(uint256(sleeveId))`.

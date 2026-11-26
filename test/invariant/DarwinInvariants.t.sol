@@ -22,10 +22,12 @@ contract DarwinInvariants is DarwinTestBase {
     address[] internal actors;
     address internal carol = makeAddr("carol");
 
-    /// Probation of 2 epochs (production: 24), so promotions and expiries happen within one run.
+    /// Probation of 2 epochs (production: 24), so promotions and expiries happen within one run. The remainder range
+    /// is on, so every invariant also covers sleeves holding a hook-placed leftover range.
     function _poolConfig() internal view override returns (PoolConfig memory c) {
         c = defaultConfig(oracle);
         c.probationEpochs = 2;
+        c.remainderWidth = 600;
     }
 
     function setUp() public override {

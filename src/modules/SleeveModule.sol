@@ -86,7 +86,8 @@ abstract contract SleeveModule is DarwinStorage {
             r,
             sqrtPool,
             sqrtOracle,
-            _config[id].maxValueLossBps
+            _config[id].maxValueLossBps,
+            _config[id].remainderWidth
         );
         _settleNetWithClaims(key.currency0);
         _settleNetWithClaims(key.currency1);

@@ -117,9 +117,11 @@ contract DeployDarwinScript is Script {
             oracle: d.oracle,
             epochLength: uint32(vm.envOr("EPOCH_LENGTH", uint256(1800))),
             maxOracleDevBps: 100,
-            floorBps: 500,
-            etaWad: 0.2e18,
-            rhoBps: 10,
+            // allocator settings from the replay (test/sim/RESULTS.md): the old 5% floor / 10 bps clip never starved a
+            // losing curator
+            floorBps: 50,
+            etaWad: 3e18,
+            rhoBps: 100,
             capacityMultiple: 20,
             maxLive: 8,
             maxProbation: 4,
@@ -132,7 +134,8 @@ contract DeployDarwinScript is Script {
             maxWidth: 20_000,
             maxOffset: 1200,
             minRebalanceInterval: 5 minutes,
-            maxValueLossBps: 50
+            maxValueLossBps: 50,
+            remainderWidth: int24(vm.envOr("REMAINDER_WIDTH", int256(0)))
         });
     }
 

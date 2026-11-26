@@ -96,7 +96,8 @@ abstract contract DarwinTestBase is BaseTest {
             maxWidth: 20_000,
             maxOffset: 1200,
             minRebalanceInterval: 5 minutes,
-            maxValueLossBps: 50
+            maxValueLossBps: 50,
+            remainderWidth: 0
         });
     }
 

@@ -59,7 +59,8 @@ contract DarwinExtension is DarwinState {
                 || cfg.minWidth < key.tickSpacing || cfg.maxWidth < cfg.minWidth || cfg.maxOffset <= 0
                 || cfg.maxValueLossBps > 10_000 || cfg.probationEpochs == 0 || cfg.minFee > cfg.initialFee
                 || cfg.maxFee < cfg.initialFee || cfg.maxFee > LPFeeLibrary.MAX_LP_FEE || cfg.minStakeBps == 0
-                || cfg.minStakeBps > 10_000
+                || cfg.minStakeBps > 10_000 || cfg.remainderWidth < 0 || cfg.remainderWidth % key.tickSpacing != 0
+                || (cfg.remainderWidth != 0 && (cfg.remainderWidth < cfg.minWidth || cfg.remainderWidth > cfg.maxWidth))
         ) revert InvalidConfig();
         _config[id] = cfg;
         _keys[id] = key;
