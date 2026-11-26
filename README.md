@@ -17,17 +17,30 @@ Unichain Sepolia (1301), all addresses in [deployments/1301.json](deployments/13
 
 | Contract | Address |
 |---|---|
-| DarwinHook (flags `0x38C0`) | `0xb765fd346a3f167F920C88Cf9FBeC77DeeF138c0` |
-| DarwinExtension | `0x6934379C181e9802628bF188C2573A9E8584B964` |
-| DarwinLens | `0x8aCf0058B036Be65C4E3F07F4D2D88C8F7bD3c6E` |
-| ChainlinkOracleAdapter (ETH/USD, USDC/USD) | `0x02Ed88FCf96Ab74507f33D24Cce75233BF7519b8` |
-| DarwinCallbackReceiver | `0x22576460C7B8F3C59A157ce01C81Aa92061b8Ab9` |
-| DarwinReactive (Reactive Lasna, 5318007) | `0xE675950793de5cb3364398be43CecEFC83393353` |
+| DarwinHook (flags `0x38C0`) | `0x9797C655b26F5Fe344F7119342bcABb6B89c38C0` |
+| DarwinExtension | `0x6075029297dfCB7835d1a75f6a675D25014994da` |
+| DarwinLens | `0x22cC2625370f849E30BF8812732Dc417FE087513` |
+| ChainlinkOracleAdapter (ETH/USD, USDC/USD) | `0x86453aC89b5ad066de37152Aa25A020693CE48eb` |
+| DarwinCallbackReceiver | `0x96F4cdfd1268cB86B9151c6Ec5c2cFA3958c07B4` |
+| DarwinReactive (Reactive Lasna, 5318007) | `0x77D268ce650027b0c00afE0cc6923d342fC1ddDF` |
 
 The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our own
 flow bot, since testnet pools have none.
 
-**First epoch settled by Reactive, with no manual call (2026-11-24):**
+Redeployed on 2026-11-26 with the allocator settings from the replay ([test/sim/RESULTS.md](test/sim/RESULTS.md)).
+
+**Epoch 1 of the current deployment, settled by Reactive (2026-11-26):**
+
+| Step | Transaction |
+|---|---|
+| A swap emits `EpochDue` (block 68873591) | [`0xd07faf9c…57ff`](https://sepolia.uniscan.xyz/tx/0xd07faf9cc3565a4c97904d38547111f394dceda9104539ad1080d192597657ff) |
+| Callback: settle + first reallocation steps (2 blocks later) | [`0x74ba5505…a4eb`](https://sepolia.uniscan.xyz/tx/0x74ba55055ddeefa56f88754aa5f62f7228d7cb5a002ef01296c46ba804c8a4eb) |
+| Callback: reallocation | [`0x1401ebe1…6d11`](https://sepolia.uniscan.xyz/tx/0x1401ebe1ab3877136a3af9e96c3605beb547066f2e1b717e5c79ef5579606d11) |
+| Callback: reallocation done, epoch 2 starts | [`0x31901764…f9f2`](https://sepolia.uniscan.xyz/tx/0x31901764b84918a66669abacc8f0fbc989a0e8094f810fdcb7084b0e43c7f9f2) |
+
+All three callbacks come from the Reactive relayer through the callback proxy, and none contains an ERC-20 `Transfer`.
+
+**First epoch settled by Reactive, with no manual call (first deployment, hook `0xb765…38c0`, 2026-11-24):**
 
 | Step | Transaction |
 |---|---|
