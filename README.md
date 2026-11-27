@@ -64,6 +64,15 @@ forge build --sizes
 forge test -vvv
 ```
 
+Coverage of `src/` (all 29 files, including the via-IR hook and libraries): **97.5% lines, 96.5% statements, 89.2%
+branches, 100% functions.** Gas-budget tests are left out of the coverage run because instrumentation inflates gas; they
+run in the normal suite.
+
+```bash
+forge coverage --ir-minimum --report summary --no-match-path "test/{fork,sim}/*" \
+  --no-match-contract Invariant --no-match-test "gas|fullPoolEpochFitsCallbackGas"
+```
+
 ## Stack
 
 | Layer | Choice |

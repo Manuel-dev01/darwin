@@ -74,12 +74,7 @@ library SleeveLogic {
 
         uint8 n;
         if (_place(pm, key, s, salt, sqrtPool, r.baseLower, r.baseUpper, 0) > 0) n = 1;
-        if (r.limitLower != r.limitUpper) {
-            if (_place(pm, key, s, salt, sqrtPool, r.limitLower, r.limitUpper, n) > 0) n++;
-        } else if (remainderWidth != 0 && !Guardrails.isFullRange(r.baseLower, r.baseUpper, key.tickSpacing)) {
-            (int24 lower, int24 upper) = remainderRange(s.idle0, s.idle1, sqrtPool, key.tickSpacing, remainderWidth);
-            if (lower < upper && _place(pm, key, s, salt, sqrtPool, lower, upper, n) > 0) n++;
-        }
+        n = _placeSecond(pm, key, s, salt, sqrtPool, r, remainderWidth, n);
         s.nPos = n;
 
         (uint256 p0, uint256 p1) = MarkToOracle.positionsAt(sqrtOracle, s.pos, n);
@@ -131,6 +126,26 @@ library SleeveLogic {
         }
         if (lo < TickMath.minUsableTick(ts) || hi > TickMath.maxUsableTick(ts)) return (0, 0);
         return (int24(lo), int24(hi));
+    }
+
+    /// @dev The second slot: the strategy's limit if it proposed one, else the remainder range (if enabled).
+    function _placeSecond(
+        IPoolManager pm,
+        PoolKey memory key,
+        Sleeve storage s,
+        bytes32 salt,
+        uint160 sqrtPool,
+        IDarwinStrategy.RangeProposal memory r,
+        int24 remainderWidth,
+        uint8 n
+    ) private returns (uint8) {
+        if (r.limitLower != r.limitUpper) {
+            if (_place(pm, key, s, salt, sqrtPool, r.limitLower, r.limitUpper, n) > 0) n++;
+        } else if (remainderWidth != 0 && !Guardrails.isFullRange(r.baseLower, r.baseUpper, key.tickSpacing)) {
+            (int24 lower, int24 upper) = remainderRange(s.idle0, s.idle1, sqrtPool, key.tickSpacing, remainderWidth);
+            if (lower < upper && _place(pm, key, s, salt, sqrtPool, lower, upper, n) > 0) n++;
+        }
+        return n;
     }
 
     function _place(
