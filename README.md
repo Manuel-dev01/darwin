@@ -24,6 +24,10 @@ Unichain Sepolia (1301), all addresses in [deployments/1301.json](deployments/13
 | DarwinCallbackReceiver | `0x96F4cdfd1268cB86B9151c6Ec5c2cFA3958c07B4` |
 | DarwinReactive (Reactive Lasna, 5318007) | `0x77D268ce650027b0c00afE0cc6923d342fC1ddDF` |
 
+Every Unichain Sepolia contract above is source-verified on Uniscan
+([DarwinHook](https://sepolia.uniscan.xyz/address/0x9797C655b26F5Fe344F7119342bcABb6B89c38C0#code)), along with the
+linked libraries, the strategies and the test tokens.
+
 The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our own
 flow bot, since testnet pools have none.
 
