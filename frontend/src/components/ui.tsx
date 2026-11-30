@@ -97,8 +97,16 @@ export function epochStatus(p: Snapshot, now: number): EpochStatus {
   return { tone: "ink", tag: "DUE", line: "boundary passed: settles on the next swap", progress: 100, due: true };
 }
 
-/** Spot price further from Chainlink than the gate allows: deposits and settlement wait (withdrawals never do). */
+/** Distance of the pool spot price and its 5-minute TWAP from Chainlink, in bps (the two numbers the gate checks). */
+export function gateBps(p: Snapshot): { spot: number | null; twap: number | null } {
+  if (!p.oraclePrice) return { spot: null, twap: null };
+  const d = (x: number) => (Math.abs(x - p.oraclePrice!) / p.oraclePrice!) * 10_000;
+  return { spot: d(p.poolPrice), twap: p.twapPrice === null ? null : d(p.twapPrice) };
+}
+
+/** Spot or 5-minute TWAP further from Chainlink than the gate allows: deposits and settlement wait (withdrawals never do). */
 export function offOracle(p: Snapshot): boolean {
-  if (!p.oraclePrice) return false;
-  return (Math.abs(p.poolPrice - p.oraclePrice) / p.oraclePrice) * 10_000 > p.config.maxOracleDevBps;
+  const g = gateBps(p);
+  const lim = p.config.maxOracleDevBps;
+  return (g.spot ?? 0) > lim || (g.twap ?? 0) > lim;
 }

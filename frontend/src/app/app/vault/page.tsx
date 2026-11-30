@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { formatUnits, parseUnits, type Abi, type Address } from "viem";
 import { darwinHookAbi, mockErc20Abi } from "@/abi/generated";
 import { publicClient } from "@/lib/chain";
@@ -11,7 +12,7 @@ import { explain, useTx, useWallet } from "@/lib/wallet";
 import { num, pct, units, usd } from "@/lib/format";
 import { deviationBps, sharesForValue, valueForShares, valueRaw } from "@/lib/math";
 import { TxNote } from "@/components/TxNote";
-import { offOracle } from "@/components/ui";
+import { gateBps, offOracle } from "@/components/ui";
 import { WalletButton } from "@/components/AppShell";
 
 const hookAbi = darwinHookAbi as Abi;
@@ -26,16 +27,27 @@ function parse(v: string, d: number): bigint {
   }
 }
 
-export default function Vault() {
+// useSearchParams needs a Suspense boundary for the static build
+export default function VaultPage() {
+  return (
+    <Suspense fallback={<div className="skel" style={{ height: 320 }} />}>
+      <Vault />
+    </Suspense>
+  );
+}
+
+function Vault() {
   const [tab, setTab] = useState<"deposit" | "withdraw">("deposit");
+  const q = useSearchParams();
+  const qTab = q.get("tab");
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("tab") === "withdraw") setTab("withdraw");
-  }, []);
+    if (qTab === "withdraw" || qTab === "deposit") setTab(qTab);
+  }, [qTab]);
   const { data: p } = usePool();
   const w = useWallet();
   const user = useUser(w.address);
   const gated = !!p && offOracle(p);
-  const depositsPaused = !!p && (!p.oracleFresh || p.state.phase !== 0 || gated);
+  const depositsPaused = !!p && (!p.oracleFresh || !p.oraclePrice || p.state.phase !== 0 || gated);
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 420px), 1fr))", gap: 48, alignItems: "start" }}>
@@ -59,7 +71,7 @@ export default function Vault() {
                 {!p.oracleFresh
                   ? "Shares are priced from the Chainlink mark, so new deposits wait for a fresh price. Your existing position is unaffected and can be withdrawn now."
                   : gated
-                    ? `The pool price is more than ${p.config.maxOracleDevBps / 100}% from Chainlink, so a deposit could be priced against a stale pool. The next arbitrage swap closes the gap. Withdrawals stay open.`
+                    ? `The pool price${(gateBps(p).spot ?? 0) <= p.config.maxOracleDevBps ? "'s 5-minute average" : ""} is more than ${p.config.maxOracleDevBps / 100}% from Chainlink, so a deposit could be priced against a stale pool. The next arbitrage swap closes the gap; the average follows within a few minutes. Withdrawals stay open.`
                     : "The epoch just settled and Reactive is moving capital between sleeves. Deposits reopen when that finishes, usually within a minute. Withdrawals stay open."}
               </p>
               <button className="btn btn-primary btn-left" style={{ alignSelf: "flex-start" }} onClick={() => setTab("withdraw")}>
@@ -128,7 +140,14 @@ function Deposit({ p }: { p: Snapshot }) {
   const ap1 = useTx();
   const dep = useTx();
   const [quoteErr, setQuoteErr] = useState<string>();
+  const [quoting, setQuoting] = useState(false);
   const a0 = parse(a0s, 18), a1 = parse(a1s, 6);
+  // editing the amounts starts a fresh deposit: clear the previous run's notes and errors
+  useEffect(() => {
+    setQuoteErr(undefined);
+    if (dep.status === "success" || dep.status === "reverted") dep.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a0s, a1s]);
   const bad = a0 < 0n || a1 < 0n;
   const price = p.oraclePrice!;
   const value = bad ? 0 : valueRaw(a0, a1, price);
@@ -138,24 +157,35 @@ function Deposit({ p }: { p: Snapshot }) {
   const need1 = !!u && a1 > 0n && u.usdcAllow < a1;
   const over = !!u && (a0 > u.weth || a1 > u.usdc);
   const dev = deviationBps(p.poolPrice, price);
-  const busy = [ap0, ap1, dep].some((t) => t.status === "wallet" || t.status === "confirming");
+  const busy = quoting || [ap0, ap1, dep].some((t) => t.status === "wallet" || t.status === "confirming");
+  const loadingUser = !!w.address && !u;
 
   const submit = async () => {
-    if (!w.address) return;
+    if (!w.address || busy || !u) return;
     if (need0) return void ap0.run({ address: D.weth, abi: ercAbi, functionName: "approve", args: [D.hook, a0] });
     if (need1) return void ap1.run({ address: D.usdc, abi: ercAbi, functionName: "approve", args: [D.hook, a1] });
     setQuoteErr(undefined);
+    setQuoting(true);
+    let result: bigint;
     try {
       // exact share count first (the hook prices against payout NAV), then 0.5% tolerance for price moves
-      const { result } = await publicClient.simulateContract({ address: D.hook, abi: darwinHookAbi, functionName: "deposit", args: [POOL_KEY, a0, a1, 0n, w.address], account: w.address });
-      const r = await dep.run({ address: D.hook, abi: hookAbi, functionName: "deposit", args: [POOL_KEY, a0, a1, (result * 995n) / 1000n, w.address] });
-      if (r) (setA0(""), setA1(""));
+      ({ result } = await publicClient.simulateContract({ address: D.hook, abi: darwinHookAbi, functionName: "deposit", args: [POOL_KEY, a0, a1, 0n, w.address], account: w.address }));
     } catch (e) {
       setQuoteErr(explain(e));
+      return;
+    } finally {
+      setQuoting(false);
+    }
+    const r = await dep.run({ address: D.hook, abi: hookAbi, functionName: "deposit", args: [POOL_KEY, a0, a1, (result * 995n) / 1000n, w.address] });
+    if (r) {
+      ap0.reset();
+      ap1.reset();
+      setA0("");
+      setA1("");
     }
   };
 
-  const cta = !w.address ? null : w.wrongChain ? "Switch to Unichain Sepolia" : bad ? "Invalid amount" : a0 === 0n && a1 === 0n ? "Enter an amount" : over ? "Not enough balance" : need0 ? "Approve dWETH" : need1 ? "Approve dUSDC" : "Deposit";
+  const cta = !w.address ? null : w.wrongChain ? "Switch to Unichain Sepolia" : loadingUser ? "Loading your balances…" : bad ? "Invalid amount" : a0 === 0n && a1 === 0n ? "Enter an amount" : over ? "Not enough balance" : need0 ? "Approve dWETH" : need1 ? "Approve dUSDC" : "Deposit";
   const field = (label: string, val: string, set: (v: string) => void, balance: bigint | undefined, dec: number, sym: string) => (
     <div className="field line-b" style={{ padding: "16px 0" }}>
       <label>
@@ -199,9 +229,9 @@ function Deposit({ p }: { p: Snapshot }) {
       </div>
       <ol className="stack" style={{ listStyle: "none", margin: 0, padding: 0, gap: 8 }}>
         {[
-          { n: 1, t: "Approve dWETH", done: !need0 && a0 > 0n, skip: a0 === 0n, tx: ap0 },
-          { n: 2, t: "Approve dUSDC", done: !need1 && a1 > 0n, skip: a1 === 0n, tx: ap1 },
-          { n: 3, t: "Deposit", done: dep.status === "success", skip: false, tx: dep },
+          { n: 1, t: "Approve dWETH", done: !!u && !need0 && a0 > 0n, skip: a0 === 0n, tx: ap0 },
+          { n: 2, t: "Approve dUSDC", done: !!u && !need1 && a1 > 0n, skip: a1 === 0n, tx: ap1 },
+          { n: 3, t: "Deposit", done: dep.status === "success" && a0 === 0n && a1 === 0n, skip: false, tx: dep },
         ].map((s) => (
           <li key={s.n} className="line-b small" style={{ display: "grid", gridTemplateColumns: "28px 1fr auto", gap: 10, alignItems: "center", padding: "10px 0" }}>
             <span style={{ width: 22, height: 22, display: "grid", placeItems: "center", fontSize: 12, fontWeight: 600, border: "1px solid var(--color-text)", background: s.done ? "var(--color-text)" : "transparent", color: s.done ? "var(--color-bg)" : "var(--color-text)" }}>{s.n}</span>
@@ -224,10 +254,10 @@ function Deposit({ p }: { p: Snapshot }) {
       ) : (
         <button
           className="btn btn-primary btn-block"
-          disabled={busy || (!w.wrongChain && (bad || (a0 === 0n && a1 === 0n) || over))}
+          disabled={busy || (!w.wrongChain && (loadingUser || bad || (a0 === 0n && a1 === 0n) || over))}
           onClick={() => (w.wrongChain ? w.switchChain() : submit())}
         >
-          {busy ? "Confirm in wallet…" : cta}
+          {quoting ? "Checking…" : busy ? "Confirm in wallet…" : cta}
         </button>
       )}
     </>
@@ -245,6 +275,8 @@ function Withdraw({ p }: { p: Snapshot }) {
   const quote = useQuery({
     queryKey: ["wq", w.address, shares.toString(), p.block.toString()],
     enabled: !!w.address && shares > 0n && !over,
+    placeholderData: (prev, q) => (q && (q.queryKey[2] as string) === shares.toString() ? prev : undefined),
+    retry: false,
     queryFn: async () => {
       const { result } = await publicClient.simulateContract({ address: D.hook, abi: darwinHookAbi, functionName: "withdraw", args: [POOL_KEY, shares, 0n, 0n, w.address as Address], account: w.address as Address });
       return result;

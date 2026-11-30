@@ -14,6 +14,7 @@ import { priceFromTick, probationPasses } from "@/lib/math";
 import { TxNote } from "@/components/TxNote";
 import { WalletButton } from "@/components/AppShell";
 import { StatusTag } from "@/components/ui";
+import { ExitClaim } from "@/components/ExitClaim";
 
 const tickOf = (sqrt: bigint) => Math.floor((2 * Math.log(Number(sqrt) / 2 ** 96)) / Math.log(1.0001));
 
@@ -38,6 +39,7 @@ export default function Curate() {
           ))}
         </div>
       </div>
+      <ExitClaim />
       {!p ? (
         <div className="skel" style={{ height: 260 }} />
       ) : current ? (
@@ -98,6 +100,7 @@ function Register({ p }: { p: Snapshot }) {
   const probing = useQuery({
     queryKey: ["probe-strategy", strategy, p.block.toString()],
     enabled: addrOk,
+    placeholderData: (prev, q) => (q && q.queryKey[1] === strategy ? prev : undefined),
     queryFn: async () => {
       const code = await publicClient.getCode({ address: strategy as Address });
       if (!code || code === "0x") return { ok: false as const, why: "No contract at this address on Unichain Sepolia." };
@@ -111,10 +114,11 @@ function Register({ p }: { p: Snapshot }) {
     },
   });
   const slotsFull = p.state.probationCount >= p.config.maxProbation;
+  const reallocating = p.state.phase !== 0;
   const shares = user.data?.shares ?? 0n;
   const stakeOk = stake >= minStake && stake <= shares && stake > 0n;
   const feeOk = Number.isFinite(feePct) && feeBps >= 0 && feeBps <= 2000;
-  const ready = addrOk && probing.data?.ok && stakeOk && feeOk && !slotsFull;
+  const ready = addrOk && probing.data?.ok && stakeOk && feeOk && !slotsFull && !reallocating;
   const busy = t.status === "wallet" || t.status === "confirming";
   const ref = Object.entries(STRATEGIES).filter(([, s]) => s.name !== "Signed Range Agent" && s.name !== "Passive Benchmark");
   const range = (a: number, b: number) => `${num(priceFromTick(a), 0)}–${num(priceFromTick(b), 0)}`;
@@ -174,6 +178,7 @@ function Register({ p }: { p: Snapshot }) {
           {!feeOk && <div className="xs neg">Between 0 and 20%.</div>}
         </div>
         {slotsFull && <div className="small neg">All {p.config.maxProbation} probation slots are taken right now.</div>}
+        {reallocating && <div className="small neg">The vault is reallocating this epoch&apos;s capital. Registration reopens when it finishes, usually within a minute.</div>}
         <TxNote t={t} ok="Registered. Your sleeve starts paper-trading at the next reallocation." />
         {!w.address ? (
           <WalletButton />

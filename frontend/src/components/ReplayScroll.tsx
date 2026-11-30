@@ -9,14 +9,28 @@ const N = 900; // squares: 1 = 1/900 of vault capital
 
 type Dot = { c: number; i: number; x: number; y: number; sx: number; sy: number; t0: number };
 
-function caption(day: number, w: number[]): string {
-  const b = (w[4] / 100).toFixed(1);
+// facts for the captions come from every epoch of the run, so they hold even between the sampled steps
+const BLEED = replay.weightBps[4];
+const DAY = (e: number) => (replay.t[e] - replay.t[0]) / 86400;
+const pc = (bps: number) => (bps / 100).toFixed(1);
+function extreme(fromDay: number, toDay: number, pick: (a: number, b: number) => boolean) {
+  let best = -1;
+  for (let e = 0; e < BLEED.length; e++) if (DAY(e) >= fromDay && DAY(e) < toDay && (best < 0 || pick(BLEED[e], BLEED[best]))) best = e;
+  return { bps: BLEED[best], day: Math.max(1, Math.round(DAY(best))) };
+}
+const LOW = extreme(9, 14, (a, b) => a < b);
+const HIGH = extreme(14, 23, (a, b) => a > b);
+const FINAL = BLEED[BLEED.length - 1];
+
+function caption(day: number, e: number, w: number[], last: boolean): string {
+  const b = pc(w[4]);
+  const low = pc(Math.min(...BLEED.slice(0, e + 1)));
+  if (last) return `Day 30: the bleeder ends at ${pc(FINAL)}% of capital. Every curator trailed holding in this month; capital went to the ones that lost least. Settings were frozen before this window was run.`;
   if (day < 1) return "Five sleeves start level in one pool, trading the same swaps. The passive full-range benchmark is one of them; Tight Bleeder is a test curator built to lose.";
-  if (day < 9) return `Tight Bleeder chases every move with the narrowest range allowed and loses on most epochs. Within a day the allocator has cut it to under 10%; it holds ${b}% now.`;
-  if (day < 14) return "By day 10 the bleeder holds under 4%. The benchmark, which lost least, carries the most capital.";
-  if (day < 23) return `Not a one-way ratchet: in a calm stretch the tight range earns real fees and wins weight back, up to 30% on day 16. It holds ${b}% now.`;
-  if (day < 29) return `Losses resume and the weight goes again (${b}%). A small exploration floor keeps every sleeve able to earn its way back.`;
-  return `Day 30: the bleeder ends at ${b}% of capital. Every curator trailed holding in this month; capital went to the ones that lost least. Settings were frozen before this window was run.`;
+  if (day < 9) return `Tight Bleeder chases every move with the narrowest range allowed and loses on most epochs. The allocator takes weight from it fast (low so far ${low}%), and it swings with its luck: it holds ${b}% now.`;
+  if (day < 14) return `Around day ${LOW.day} it reaches its low, ${pc(LOW.bps)}% of capital; it holds ${b}% now. The benchmark, which lost least, carries the most.`;
+  if (day < 23) return `Not a one-way ratchet: in a calm stretch the tight range earns real fees and wins weight back, up to ${pc(HIGH.bps)}% on day ${HIGH.day}. It holds ${b}% now.`;
+  return `Losses resume and its weight swings with them (${b}% now). A small exploration floor keeps every sleeve able to earn its way back.`;
 }
 
 export function ReplayScroll() {
@@ -159,7 +173,7 @@ export function ReplayScroll() {
   const day = Math.min(30, Math.round(cur.day));
   return (
     <div id="replay" ref={wrapRef} style={{ height: "420vh", position: "relative", borderTop: "2px solid var(--color-divider)" }}>
-      <div className="wrap" style={{ position: "sticky", top: 0, height: "100vh", overflow: "hidden", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", columnGap: 32 }}>
+      <div className="wrap replay-panel" style={{ position: "sticky", top: 0, overflow: "hidden", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", columnGap: 32 }}>
         <div className="stack" style={{ justifyContent: "flex-end", padding: "20px 0 24px", maxWidth: 520 }}>
           <div className="stack" style={{ borderTop: "4px solid var(--color-text)", paddingTop: 12, gap: 8 }}>
             <div className="between">
@@ -168,7 +182,7 @@ export function ReplayScroll() {
                 epoch {cur.e + 1} / {replay.epochs} · ETH ${cur.price.toLocaleString("en-US", { maximumFractionDigits: 0 })}
               </span>
             </div>
-            <p style={{ fontSize: 16, lineHeight: 1.5, minHeight: "4.5em" }}>{caption(cur.day, cur.w)}</p>
+            <p style={{ fontSize: 16, lineHeight: 1.5, minHeight: "4.5em" }}>{caption(cur.day, cur.e, cur.w, step >= STEPS - 1)}</p>
             <div style={{ height: 3, background: "var(--color-neutral-300)" }}>
               <div style={{ height: 3, width: `${(step / (STEPS - 1)) * 100}%`, background: "var(--color-accent)" }} />
             </div>
@@ -178,13 +192,13 @@ export function ReplayScroll() {
           </div>
         </div>
         <div className="stack" style={{ padding: "20px 0", minHeight: 0 }}>
-          <div className="rule" style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
+          <div className="rule replay-tiles" style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
             {REPLAY_NAMES.map((n, i) => (
               <div key={n} className="stack" style={{ padding: "10px 8px 10px 0", gap: 2, minWidth: 0, background: hover === i ? "var(--color-neutral-200)" : undefined }}>
                 <span className="ellipsis" style={{ fontSize: 11, fontWeight: 600, letterSpacing: ".04em" }}>
                   {n}
                 </span>
-                <span style={{ font: "800 24px/1.1 var(--font-heading)", letterSpacing: "-.02em", color: i === 4 ? "var(--color-accent)" : undefined }}>{(cur.w[i] / 100).toFixed(1)}%</span>
+                <span className="replay-val" style={{ letterSpacing: "-.02em", color: i === 4 ? "var(--color-accent)" : undefined }}>{(cur.w[i] / 100).toFixed(1)}%</span>
                 <span className={`xs ${cur.a[i] < 0 ? "neg" : "mute"}`}>{sbps(cur.a[i], 0)}</span>
               </div>
             ))}

@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -29,6 +29,8 @@ type Ctx = {
   chainId?: number;
   wrongChain: boolean;
   connecting: boolean;
+  error?: string; // last connect / switch-network failure, in plain language
+  clearError(): void;
   wallet?: WalletClient;
   connect(): Promise<void>;
   disconnect(): void;
@@ -42,15 +44,26 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [address, setAddress] = useState<Address>();
   const [chainId, setChainId] = useState<number>();
   const [connecting, setConnecting] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [error, setError] = useState<string>();
+  const dismissed = useRef(false);
   const eth = typeof window !== "undefined" ? window.ethereum : undefined;
+  const setDismissed = (v: boolean) => {
+    dismissed.current = v;
+    try {
+      if (v) localStorage.setItem("darwin-disconnected", "1");
+      else localStorage.removeItem("darwin-disconnected");
+    } catch {}
+  };
 
   useEffect(() => {
     setReady(true);
+    try {
+      dismissed.current = localStorage.getItem("darwin-disconnected") === "1";
+    } catch {}
     if (!eth) return;
-    const onAcc = (a: unknown) => setAddress((a as Address[])[0]);
+    const onAcc = (a: unknown) => setAddress(dismissed.current ? undefined : (a as Address[])[0]);
     const onChain = (c: unknown) => setChainId(Number(c as string));
-    eth.request({ method: "eth_accounts" }).then((a) => !dismissed && onAcc(a)).catch(() => {});
+    eth.request({ method: "eth_accounts" }).then(onAcc).catch(() => {});
     eth.request({ method: "eth_chainId" }).then(onChain).catch(() => {});
     eth.on?.("accountsChanged", onAcc);
     eth.on?.("chainChanged", onChain);
@@ -58,16 +71,19 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       eth.removeListener?.("accountsChanged", onAcc);
       eth.removeListener?.("chainChanged", onChain);
     };
-  }, [eth, dismissed]);
+  }, [eth]);
 
   const connect = useCallback(async () => {
     if (!eth) return;
     setConnecting(true);
+    setError(undefined);
     try {
       const a = (await eth.request({ method: "eth_requestAccounts" })) as Address[];
       setDismissed(false);
       setAddress(a[0]);
       setChainId(Number(await eth.request({ method: "eth_chainId" })));
+    } catch (e) {
+      setError(walletMessage(e, "connect"));
     } finally {
       setConnecting(false);
     }
@@ -76,14 +92,21 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const switchChain = useCallback(async () => {
     if (!eth) return;
     const hex = "0x" + CHAIN_ID.toString(16);
+    setError(undefined);
     try {
       await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
     } catch (e) {
-      if ((e as { code?: number }).code !== 4902) throw e;
-      await eth.request({
-        method: "wallet_addEthereumChain",
-        params: [{ chainId: hex, chainName: "Unichain Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: [RPC_URL], blockExplorerUrls: [EXPLORER] }],
-      });
+      // unknown chain: 4902 at the top level (desktop) or nested in data.originalError (MetaMask Mobile)
+      const c = e as { code?: number; data?: { originalError?: { code?: number } } };
+      if (c.code !== 4902 && c.data?.originalError?.code !== 4902) return void setError(walletMessage(e, "switch"));
+      try {
+        await eth.request({
+          method: "wallet_addEthereumChain",
+          params: [{ chainId: hex, chainName: "Unichain Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: [RPC_URL], blockExplorerUrls: [EXPLORER] }],
+        });
+      } catch (e2) {
+        setError(walletMessage(e2, "switch"));
+      }
     }
   }, [eth]);
 
@@ -99,6 +122,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     chainId,
     wrongChain: !!address && chainId !== undefined && chainId !== CHAIN_ID,
     connecting,
+    error,
+    clearError: () => setError(undefined),
     wallet,
     connect,
     disconnect: () => (setAddress(undefined), setDismissed(true)),
@@ -113,11 +138,18 @@ export function useWallet() {
   return c;
 }
 
+function walletMessage(e: unknown, what: "connect" | "switch"): string {
+  const code = (e as { code?: number })?.code;
+  if (code === 4001) return what === "connect" ? "You declined the connection in your wallet." : "You declined the network switch in your wallet.";
+  if (code === -32002) return "Your wallet already has a request open. Open the wallet to finish it.";
+  return what === "connect" ? "The wallet did not connect. Open your wallet and try again." : "Couldn't switch the wallet to Unichain Sepolia. Add or select it in your wallet and try again.";
+}
+
 /** Plain-language reasons for the hook's custom errors. */
 const REASONS: Record<string, string> = {
   StaleOracle: "The Chainlink price is stale. Deposits and settlement wait for a fresh update; withdrawals stay open.",
-  PriceDeviation: "The pool price is more than 1% away from Chainlink. Deposits wait until arbitrage closes the gap.",
-  NotActive: "The vault is reallocating this epoch's capital. Deposits reopen when it finishes, usually within a minute.",
+  PriceDeviation: "The pool price, or its 5-minute average, is too far from Chainlink (limit on the deposit form). Deposits wait until arbitrage closes the gap; withdrawals stay open.",
+  NotActive: "The vault is reallocating this epoch's capital. Deposits and registrations reopen when it finishes, usually within a minute; withdrawals stay open.",
   Slippage: "The price moved between preview and execution. Refresh the amounts and try again.",
   ZeroAmount: "Enter an amount.",
   InsufficientShares: "You hold fewer shares than that.",
@@ -131,6 +163,11 @@ const REASONS: Record<string, string> = {
   ExitLocked: "The exit timelock has not passed yet.",
   NothingToClaim: "Nothing to claim yet.",
   PoolNotInitialized: "The pool is not initialized.",
+  NotLive: "That sleeve is not live or on probation any more.",
+  UnknownSleeve: "There is no sleeve with that id.",
+  ZeroStake: "Enter a stake.",
+  RateLimited: "Too soon after the last update. Try again in a moment.",
+  SafeERC20FailedOperation: "The token transfer failed: check your balance and approval.",
 };
 
 export function explain(e: unknown): string {
@@ -138,13 +175,17 @@ export function explain(e: unknown): string {
     if (e.walk((x) => x instanceof UserRejectedRequestError)) return "You rejected the request in your wallet.";
     const rev = e.walk((x) => x instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null;
     const name = rev?.data?.errorName;
+    // solmate test tokens underflow (Panic 0x11) on a missing balance or allowance; a lagging RPC node can still
+    // show the state from before your approval for a second or two
+    if (name === "Panic") return "The token transfer failed: not enough balance or approval. If you just approved or minted, wait a few seconds and try again.";
+    if (name === "Error") return rev?.reason ?? "The call reverted.";
     if (name) return REASONS[name] ?? `Reverted: ${name}`;
     return e.shortMessage;
   }
   return e instanceof Error ? e.message : String(e);
 }
 
-export type TxState = { status: "idle" | "wallet" | "confirming" | "success" | "reverted"; hash?: Hex; error?: string; block?: bigint };
+export type TxState = { status: "idle" | "wallet" | "confirming" | "success" | "reverted" | "unconfirmed"; hash?: Hex; error?: string; block?: bigint };
 
 /** Simulate, send, wait. Simulation first so a revert shows its decoded reason before the wallet opens. */
 export function useTx() {
@@ -155,17 +196,30 @@ export function useTx() {
     async (req: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }) => {
       if (!wallet || !address) return null;
       setS({ status: "wallet" });
+      let hash: Hex | undefined;
       try {
         const { request } = await publicClient.simulateContract({ ...req, account: address } as never);
-        const hash = await wallet.writeContract(request as never);
+        hash = await wallet.writeContract(request as never);
         setS({ status: "confirming", hash });
-        const rc = await publicClient.waitForTransactionReceipt({ hash });
+        let replaced: { reason: string } | undefined;
+        const rc = await publicClient.waitForTransactionReceipt({ hash, timeout: 120_000, onReplaced: (r) => (replaced = r) });
+        if (replaced && replaced.reason !== "repriced") {
+          setS({ status: "reverted", hash, error: "The transaction was cancelled or replaced in your wallet, so it did not run." });
+          return null;
+        }
         const ok = rc.status === "success";
-        setS({ status: ok ? "success" : "reverted", hash, block: rc.blockNumber, error: ok ? undefined : "The transaction reverted on-chain." });
+        setS({ status: ok ? "success" : "reverted", hash: rc.transactionHash, block: rc.blockNumber, error: ok ? undefined : "The transaction reverted on-chain." });
+        // the public RPC is load-balanced and a node can lag a block or two: refresh now and again shortly after
         qc.invalidateQueries();
+        setTimeout(() => qc.invalidateQueries(), 2_000);
+        setTimeout(() => qc.invalidateQueries(), 6_000);
         return ok ? rc : null;
       } catch (e) {
-        setS({ status: "reverted", error: explain(e) });
+        if (hash) {
+          // broadcast, but the confirmation wait failed: keep the hash so nobody resends blindly
+          setS({ status: "unconfirmed", hash, error: "Sent, but its confirmation has not come through yet. Check it on the explorer before trying again." });
+          setTimeout(() => qc.invalidateQueries(), 2_000);
+        } else setS({ status: "reverted", error: explain(e) });
         return null;
       }
     },

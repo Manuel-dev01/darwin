@@ -94,7 +94,7 @@ export default function Research() {
         <section className="rule rule-b" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
           <div style={{ padding: "22px 24px 22px 0" }}>
             <h6 style={{ marginBottom: 8 }}>What this shows</h6>
-            <p style={{ fontSize: 15 }}>Epoch scores track the vault&apos;s true trading result closely, and a curator that loses money is starved of capital on data the settings were never tuned on.</p>
+            <p style={{ fontSize: 15 }}>Epoch scores track the vault&apos;s true trading result closely, and the allocator takes capital from a curator that keeps losing to holding, on data the settings were never tuned on.</p>
           </div>
           <div style={{ padding: "22px 24px" }}>
             <h6 className="accent" style={{ marginBottom: 8 }}>What this does not show</h6>
@@ -134,7 +134,7 @@ export default function Research() {
             ))}
           </div>
           <p style={{ fontSize: 15, maxWidth: "72ch" }}>
-            Tight Bleeder sits in the narrowest range the guardrails allow and chases every move. It starts with an equal share, falls under 10% within a day and under 4% by day 10, wins weight back during a calm stretch (its tight range earns real fees there), and ends at 2.2%. Every curator trailed holding in this month; capital went to the ones that lost least. Eta 3, reward scale 100 bps, floor 0.5%, noise volume 10% of the vault per day.
+            Tight Bleeder sits in the narrowest range the guardrails allow and chases every move. It starts with an equal share, drops under 10% within a day, bottoms at 3.2% near day 10, wins weight back during a calm stretch (up to 30% on day 16: its tight range earns real fees there), and ends at 2.2%. Its share swings with its luck: 10.9% on average over the month, above 10% in 299 of 719 epochs. Every curator trailed holding in this month; capital went to the ones that lost least. Eta 3, reward scale 100 bps, floor 0.5%, noise volume 10% of the vault per day.
           </p>
         </section>
 
@@ -183,7 +183,7 @@ export default function Research() {
         <section className="stack" style={{ gap: 14 }}>
           <Head n={5} t="A fix that failed its own test" sub="remainder range for idle leftovers, ships off" />
           <p style={{ fontSize: 15, maxWidth: "72ch" }}>
-            We built a fix for the drift (leftover tokens go into a one-sided range next to the price) and wrote the pass rule down before running it on a fresh window: improve against HODL in 3 of 4 runs and keep the bleeder under 10%. It improved 2 of 4 and left the bleeder at 28%, so it ships disabled. It cut ETH drift in the falling month (worth about 400 bps there) but sold into every rebound elsewhere.
+            We built a fix for the drift (leftover tokens go into a one-sided range next to the price) and wrote the pass rule down before running it on a fresh window: improve against HODL in 3 of 4 runs and keep the bleeder under 10%. It improved 2 of 4 and did not keep the bleeder under 10%, so it ships disabled. It cut ETH drift in the falling month (worth about 400 bps there) but sold into every rebound elsewhere.
           </p>
         </section>
 
@@ -201,7 +201,7 @@ export default function Research() {
             </div>
           ))}
           <span className="xs mute">
-            Reproduce: <code>REPLAY=true FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol -vv</code>
+            Reproduce the chart and scroll (holdout window): <code>REPLAY=true RECORD=true NOISE_BPS=1000 CSV=test/sim/data/ethusd_5m_holdout.csv FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol --match-test test_bleederIsStarved -vv</code>. Every table: <code>REPLAY=true FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol -vv</code>
           </span>
         </section>
       </main>

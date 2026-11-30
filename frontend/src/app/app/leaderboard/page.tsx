@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePool, type SleeveView } from "@/lib/pool";
-import { history, settlements, useEvents, type Settlement } from "@/lib/events";
-import { pct, short, spct, spp, units, usd } from "@/lib/format";
+import { history, occupancyStart, settlements, useEvents, type EventsPayload, type Settlement } from "@/lib/events";
+import { feePct, pct, short, spct, spp, units, usd } from "@/lib/format";
 import { probationPasses } from "@/lib/math";
 import { Skel, Spark, StatusTag, Strikes } from "@/components/ui";
 
@@ -17,6 +17,9 @@ export default function Leaderboard() {
   const [filter, setFilter] = useState<Filter>("All");
   const [sort, setSort] = useState<SortKey>("weight");
   const [layout, setLayout] = useState<"table" | "multiples">("table");
+  useEffect(() => {
+    if (matchMedia("(max-width: 640px)").matches) setLayout("multiples");
+  }, []);
   const list = useMemo(() => settlements(ev.data, (id) => p?.sleeves[id]?.info.name ?? `#${id}`), [ev.data, p]);
   const last = list[list.length - 1];
 
@@ -50,7 +53,7 @@ export default function Leaderboard() {
         <div className="stack" style={{ gap: 6 }}>
           <h1>Leaderboard</h1>
           <div className="small mute">
-            {p ? `Epoch #${p.state.epochIndex} · weights from settlement #${last?.epoch ?? "—"} · ` : ""}alpha = return against holding the sleeve&apos;s epoch-start tokens, summed over scored epochs
+            {p ? `Epoch #${p.state.epochIndex} · ${ev.error ? "settlement history unavailable" : `weights from settlement #${last?.epoch ?? "—"}`} · ` : ""}alpha = return against holding the sleeve&apos;s epoch-start tokens, summed over scored epochs
           </div>
         </div>
         <div className="row wrapflex" style={{ gap: 12 }}>
@@ -111,7 +114,7 @@ export default function Leaderboard() {
                     ))}
                   </div>
                 ))
-              : rows.map((s) => <Row key={s.id} s={s} rank={rankOf(s)} maxW={maxW} last={last} list={list} maxHist={maxHist} probationEpochs={p.config.probationEpochs} />)}
+              : rows.map((s) => <Row key={s.id} s={s} rank={rankOf(s)} maxW={maxW} last={last} list={list} ev={ev.data} maxHist={maxHist} probationEpochs={p.config.probationEpochs} />)}
             {p && sorted.others.length === 0 && (
               <div className="stack" style={{ padding: "28px 0", gap: 10, alignItems: "flex-start" }}>
                 {filter === "All" ? (
@@ -132,7 +135,7 @@ export default function Leaderboard() {
       ) : (
         <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))", borderTop: "2px solid var(--color-divider)" }}>
           {rows.map((s) => {
-            const h = history(list, s.id).map((x) => x.weight);
+            const h = history(list, s.id, occupancyStart(ev.data, s.id)).map((x) => x.weight);
             const bh = sorted.bench ? history(list, sorted.bench.id).map((x) => x.weight) : [];
             return (
               <Link key={s.id} href={`/app/curator/${s.id}`} className="plain stack" style={{ padding: "18px 20px 20px 0", marginRight: 20, borderBottom: "2px solid var(--color-divider)", gap: 12 }}>
@@ -167,7 +170,7 @@ export default function Leaderboard() {
                   <span className="row" style={{ gap: 4 }}>
                     faults <Strikes n={s.raw.strikes} />
                   </span>
-                  <span>fee {(s.raw.perfFeeBps / 100).toFixed(0)}%</span>
+                  <span>fee {feePct(s.raw.perfFeeBps)}</span>
                 </div>
               </Link>
             );
@@ -185,9 +188,9 @@ export default function Leaderboard() {
   );
 }
 
-function Row({ s, rank, maxW, last, list, maxHist, probationEpochs }: { s: SleeveView; rank: string; maxW: number; last: Settlement | undefined; list: Settlement[]; maxHist: number; probationEpochs: number }) {
-  const d = last?.deltas[s.id];
-  const trend = history(list, s.id).map((x) => x.weight);
+function Row({ s, rank, maxW, last, list, ev, maxHist, probationEpochs }: { s: SleeveView; rank: string; maxW: number; last: Settlement | undefined; list: Settlement[]; ev: EventsPayload | undefined; maxHist: number; probationEpochs: number }) {
+  const d = last?.deltas?.[s.id];
+  const trend = history(list, s.id, occupancyStart(ev, s.id)).map((x) => x.weight);
   const prob = s.status === "Probation";
   const paper = s.probe.epochs === 0 ? null : probationPasses(s.probe.cumVirtualWad, s.probe.cumPassiveWad) ? "ahead" : "behind";
   return (
@@ -227,7 +230,7 @@ function Row({ s, rank, maxW, last, list, maxHist, probationEpochs }: { s: Sleev
       )}
       <span style={{ textAlign: "right", fontSize: 14 }}>{prob ? `${s.probe.epochs} / ${probationEpochs}` : s.raw.epochsScored}</span>
       <span style={{ textAlign: "center" }}>{s.isPassive ? <span className="xs mute">—</span> : <Strikes n={s.raw.strikes} />}</span>
-      <span style={{ textAlign: "right", fontSize: 14 }}>{(s.raw.perfFeeBps / 100).toFixed(0)}%</span>
+      <span style={{ textAlign: "right", fontSize: 14 }}>{feePct(s.raw.perfFeeBps)}</span>
       <span style={{ textAlign: "right", fontSize: 14 }}>{s.raw.stakeShares === 0n ? "—" : units(s.raw.stakeShares, 12, 0)}</span>
       <Spark values={trend} max={maxHist} stroke={s.isPassive ? "var(--color-neutral-500)" : s.cumAlpha < 0 ? "var(--color-accent)" : "var(--color-text)"} dashed={prob} />
     </Link>

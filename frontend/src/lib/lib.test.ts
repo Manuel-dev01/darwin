@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { encodeErrorResult, ContractFunctionExecutionError, ContractFunctionRevertedError } from "viem";
 import { darwinHookAbi } from "@/abi/generated";
 import { priceFromSqrt, priceFromTick, probationPasses, sharesForValue, valueForShares, valueRaw, deviationBps } from "./math";
-import { settlements, type EventsPayload } from "./events";
+import { history, occupancyStart, probationHistory, settlements, type EventsPayload } from "./events";
 import { explain } from "./wallet";
-import { spp, spct, clock } from "./format";
+import { spp, spct, clock, feePct } from "./format";
+import { offOracle } from "@/components/ui";
+import type { Snapshot } from "./pool";
 
 describe("math", () => {
   it("prices dWETH in dUSDC from sqrtPriceX96 and ticks, with decimals 18/6", () => {
@@ -69,8 +71,8 @@ describe("settlements", () => {
   it("derives weight deltas, latency, callbacks and notes", () => {
     const [s0, s1] = settlements(payload, (id) => `S${id}`);
     expect(s0.allReactive).toBe(null); // genesis tx unknown
-    expect(s1.deltas[0]).toBeCloseTo(0.1);
-    expect(s1.deltas[1]).toBeCloseTo(-0.1);
+    expect(s1.deltas![0]).toBeCloseTo(0.1);
+    expect(s1.deltas![1]).toBeCloseTo(-0.1);
     expect(s1.returns[1]).toBeCloseTo(-0.002);
     expect(s1.dueBlock).toBe(20);
     expect(s1.block - s1.dueBlock!).toBe(2);
@@ -78,6 +80,33 @@ describe("settlements", () => {
     expect(s1.allClaimsOnly).toBe(true);
     expect(s1.allReactive).toBe(true);
     expect(s1.notes).toContain("S1 retired: three strategy faults");
+  });
+
+  it("does not count a swap that re-emitted the reallocation cursor as a callback", () => {
+    const p: EventsPayload = {
+      ...payload,
+      events: [...payload.events, ev("ReallocationStep", 40, "0xswap2", { epochIndex: 1, cursor: 2, done: false })],
+      txs: { ...payload.txs, "0xswap2": { from: "u", to: "router", reactive: false, erc20Transfers: 2, gasUsed: "1", swap: true } },
+    };
+    const s1 = settlements(p, String)[1];
+    expect(s1.callbacks).toEqual(["0xb", "0xc"]);
+    expect(s1.nudges).toEqual(["0xswap2"]);
+    expect(s1.allReactive).toBe(true);
+    expect(s1.allClaimsOnly).toBe(true);
+  });
+
+  it("does not invent weight changes when the previous settlement is not loaded", () => {
+    const p: EventsPayload = { ...payload, source: "rpc", events: payload.events.filter((e) => !(e.name === "EpochSettled" && e.block === 10)) };
+    const [first] = settlements(p, String);
+    expect(first.epoch).toBe(1);
+    expect(first.deltas).toBe(null);
+    // the genesis settlement itself starts from nothing, so its deltas are known
+    expect(settlements(payload, String)[0].deltas).not.toBe(null);
+  });
+
+  it("treats a missing tx check as unknown, not as a direct call", () => {
+    const p: EventsPayload = { ...payload, txs: { "0xb": payload.txs["0xb"] } };
+    expect(settlements(p, String)[1].allReactive).toBe(null);
   });
 
   it("flags a callback that moved ERC-20s", () => {
@@ -101,5 +130,56 @@ describe("format", () => {
     expect(spp(0.00001)).toBe("0.0 pp");
     expect(spct(0.0247)).toBe("+2.47%");
     expect(clock(3725)).toBe("1:02:05");
+  });
+});
+
+describe("reused sleeve slots", () => {
+  const ev = (name: string, block: number, args: Record<string, unknown>) => ({ name, block, tx: "0x" + block, logIndex: 0, time: block, args });
+  const p: EventsPayload = {
+    updatedAt: 0,
+    head: 500,
+    source: "etherscan",
+    txs: {},
+    events: [
+      ev("SleeveRegistered", 10, { sleeveId: 5, curator: "0xold", status: 1 }),
+      ev("ProbationScored", 20, { sleeveId: 5, epochIndex: 2, rWad: "0", cumVirtualWad: "1", cumPassiveWad: "0", epochs: 1 }),
+      ev("SleeveRetired", 30, { sleeveId: 5, epochIndex: 3, reason: 3 }),
+      ev("EpochSettled", 30, { epochIndex: 3, sleeveIds: [0, 5], weights: ["1000000000000000000", "0"], returnsWad: ["0", "0"], nav: "1" }),
+      ev("SleeveRegistered", 100, { sleeveId: 5, curator: "0xnew", status: 1 }),
+      ev("EpochSettled", 120, { epochIndex: 4, sleeveIds: [0, 5], weights: ["1000000000000000000", "0"], returnsWad: ["0", "0"], nav: "1" }),
+    ],
+  };
+  it("shows only the current occupant's history", () => {
+    expect(occupancyStart(p, 5)).toBe(100);
+    expect(probationHistory(p, 5)).toEqual([]);
+    const list = settlements(p, (id) => `S${id}`);
+    expect(history(list, 5, occupancyStart(p, 5)).map((h) => h.epoch)).toEqual([4]);
+  });
+  it("names an earlier curator's events as such", () => {
+    const list = settlements(p, (id) => `S${id}`);
+    expect(list[0].notes).toContain("sleeve #5 (earlier curator) retired: curator exit");
+  });
+});
+
+describe("price gate", () => {
+  const snap = (pool: number, twap: number | null) => ({ oraclePrice: 1000, poolPrice: pool, twapPrice: twap, config: { maxOracleDevBps: 100 } }) as unknown as Snapshot;
+  it("closes on the spot price or the 5-minute TWAP, like the contract", () => {
+    expect(offOracle(snap(1005, 1004))).toBe(false);
+    expect(offOracle(snap(1020, 1004))).toBe(true);
+    expect(offOracle(snap(1000, 1030))).toBe(true); // spot back in range, average still out: still gated
+  });
+});
+
+describe("display", () => {
+  it("keeps fractional performance fees", () => {
+    expect(feePct(1250)).toBe("12.5%");
+    expect(feePct(40)).toBe("0.4%");
+    expect(feePct(1000)).toBe("10%");
+  });
+  it("explains NotActive for both deposits and registrations", () => {
+    const data = encodeErrorResult({ abi: darwinHookAbi, errorName: "NotActive" });
+    const cause = new ContractFunctionRevertedError({ abi: darwinHookAbi, data, functionName: "registerSleeve" });
+    const err = new ContractFunctionExecutionError(cause, { abi: darwinHookAbi, functionName: "registerSleeve", args: [], contractAddress: "0x0000000000000000000000000000000000000001" });
+    expect(explain(err)).toMatch(/registrations reopen/);
   });
 });

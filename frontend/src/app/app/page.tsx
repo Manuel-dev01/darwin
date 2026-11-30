@@ -59,12 +59,12 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
   const alloc = [...p.sleeves]
     .filter((s) => s.value > 0n && s.status !== "None")
     .sort((a, b) => Number(b.value - a.value))
-    .map((s) => ({ key: String(s.id), name: s.info.name, share: Number(s.value) / nav, d: last?.deltas[s.id] as number | undefined, fill: sleeveFill(s) }));
+    .map((s) => ({ key: String(s.id), name: s.info.name, share: Number(s.value) / nav, d: last?.deltas?.[s.id] as number | undefined, fill: sleeveFill(s) }));
   if (buffer / nav > 0.0005)
     alloc.push({ key: "buf", name: "Unallocated buffer", share: buffer / nav, d: undefined, fill: "repeating-linear-gradient(45deg, var(--color-divider) 0 2px, transparent 2px 6px)" });
 
   const myValue = user.data ? valueForShares(user.data.shares, p.state.totalShares, p.nav) : 0n;
-  const maxD = last ? Math.max(...Object.values(last.deltas).map(Math.abs), 0.01) : 1; // bars on a >= 1 pp scale
+  const maxD = last?.deltas ? Math.max(...Object.values(last.deltas).map(Math.abs), 0.01) : 1; // bars on a >= 1 pp scale
 
   return (
     <>
@@ -111,8 +111,12 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
                   target="_blank"
                   rel="noreferrer"
                   aria-label={`Epoch ${s.epoch} settlement`}
-                  title={`#${s.epoch} ${s.allReactive ? "settled by Reactive" : "settled by a direct call"}${s.time ? " · " + utc(s.time) : ""}`}
-                  style={{ height: 36, background: s.allReactive ? "var(--color-text)" : "transparent", border: "2px solid var(--color-text)" }}
+                  title={`#${s.epoch} ${s.allReactive === null ? "settlement (automation not checked)" : s.allReactive ? "settled by Reactive" : "settled by a direct call"}${s.time ? " · " + utc(s.time) : ""}`}
+                  style={{
+                    height: 36,
+                    background: s.allReactive ? "var(--color-text)" : s.allReactive === null ? "repeating-linear-gradient(45deg, var(--color-divider) 0 2px, transparent 2px 6px)" : "transparent",
+                    border: `2px solid ${s.allReactive === null ? "var(--color-divider)" : "var(--color-text)"}`,
+                  }}
                 />
               ))}
               <div title={`#${p.state.epochIndex} in progress`} style={{ height: 36, border: `2px dashed ${st.tone === "accent" ? "var(--color-accent)" : "var(--color-text)"}` }} />
@@ -127,6 +131,12 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
               <span className="swatch" style={{ border: "2px solid var(--color-text)" }} />
               Settled by a direct call
             </span>
+            {cells.some((s) => s.allReactive === null) && (
+              <span className="row" style={{ gap: 6 }}>
+                <span className="swatch" style={{ border: "2px solid var(--color-divider)", background: "repeating-linear-gradient(45deg, var(--color-divider) 0 2px, transparent 2px 6px)" }} />
+                Not checked
+              </span>
+            )}
             <span className="row" style={{ gap: 6 }}>
               <span className="swatch" style={{ border: "2px dashed var(--color-text)" }} />
               Current epoch
@@ -197,8 +207,8 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
             <Link
               key={s.id}
               href={`/app/curator/${s.id}`}
-              className="lb-row plain"
-              style={{ gridTemplateColumns: "36px minmax(0,1fr) 110px 64px 76px", padding: "11px 0", background: s.isPassive ? "var(--color-surface)" : undefined }}
+              className="lb-row lb-mini plain"
+              style={{ padding: "11px 0", background: s.isPassive ? "var(--color-surface)" : undefined }}
             >
               <span className="xs mute" style={{ paddingLeft: 4 }}>
                 {s.isPassive ? "REF" : s.status === "Live" ? live.indexOf(s) + 1 : "—"}
@@ -206,10 +216,10 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
               <span className="ellipsis" style={{ fontWeight: 600 }}>
                 {s.info.name}
               </span>
-              <span>
+              <span className="hide-sm">
                 <StatusTag s={s} />
               </span>
-              <span style={{ textAlign: "right" }}>{s.status === "Probation" ? "dust" : pct(s.weight)}</span>
+              <span style={{ textAlign: "right" }}>{s.status === "Probation" ? "dust" : s.status === "Retired" ? "retired" : pct(s.weight)}</span>
               <strong style={{ textAlign: "right" }} className={s.cumAlpha < 0 && s.status !== "Probation" ? "neg" : undefined}>
                 {s.status === "Probation" ? <span className="mute small">paper</span> : spct(s.cumAlpha)}
               </strong>
@@ -227,7 +237,7 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
           </div>
           {!last ? (
             <div className="small mute" style={{ padding: "14px 0" }}>
-              {evLoading ? "Loading settlements…" : "No settlement yet."}
+              {evLoading ? "Loading settlements…" : evError ? "Settlement history is unavailable right now." : "No settlement yet."}
             </div>
           ) : (
             <div className="stack" style={{ padding: "14px 0", gap: 14 }}>
@@ -236,7 +246,8 @@ function Body({ p, list, now, evLoading, evError }: { p: Snapshot; list: Settlem
                 {last.allReactive && <span className="tag tag-outline">TRIGGERED BY REACTIVE</span>}
                 {last.dueBlock !== null && <span className="xs mute">{last.block - last.dueBlock} blocks after EpochDue</span>}
               </div>
-              {Object.entries(last.deltas)
+              {!last.deltas && <span className="small mute">The previous settlement is outside the loaded history, so its weight changes are not shown.</span>}
+              {Object.entries(last.deltas ?? {})
                 .map(([id, d]) => ({ id: Number(id), d }))
                 .sort((a, b) => b.d - a.d)
                 .map(({ id, d }) => (

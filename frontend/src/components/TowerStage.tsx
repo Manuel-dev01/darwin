@@ -5,7 +5,7 @@ import type * as THREE from "three";
 /** One tower per curator sleeve. Index 4 is the probation sleeve (dashed wireframe on a dust slab). */
 export const TOWERS = ["VolBand", "Mean Revert", "Passive Benchmark", "Momentum Skew", "Signed Range Agent"] as const;
 
-export type LiveTower = { label: string; height: number; x: number };
+export type LiveTower = { label: string; height: number; x: number; hidden?: boolean };
 
 type Scene = {
   x: number[];
@@ -214,7 +214,7 @@ function mount(
       ...s,
       x: s.x.map((x, j) => lv[j]?.x ?? x),
       h: s.h.map((h, j) => lv[j]?.height ?? h),
-      pv: lv[4] ? 1 : 0,
+      pv: lv[4] && !lv[4].hidden ? 1 : 0,
     };
   };
 
@@ -228,7 +228,15 @@ function mount(
   const loop = () => {
     raf = requestAnimationFrame(loop);
     const wr = wrap.current;
-    const p = Math.max(0, Math.min(SCENES.length - 1, wr ? -wr.getBoundingClientRect().top / innerHeight : 0));
+    let p = 0;
+    if (wr) {
+      const secs = wr.querySelectorAll<HTMLElement>("section.chapter");
+      for (let k = 0; k < secs.length; k++) {
+        const r = secs[k].getBoundingClientRect();
+        if (r.top <= 0) p = k + Math.min(1, -r.top / Math.max(1, r.height));
+      }
+      p = Math.max(0, Math.min(SCENES.length - 1, p));
+    }
     const ch = Math.round(p);
     if (ch !== lastCh) {
       lastCh = ch;
@@ -257,11 +265,12 @@ function mount(
       const h = cur.h[j] + (j < 4 ? Math.sin(t * 1.3 + j) * 0.03 : 0);
       o.g.position.set(cur.x[j], h / 2, cur.z[j]);
       o.g.scale.y = Math.max(0.01, h);
-      const op = j === 4 ? cur.pv : 1;
+      const gone = proof && lv?.[j]?.hidden;
+      const op = gone ? 0 : j === 4 ? cur.pv : 1;
       o.mesh.material.opacity = j === 4 ? 0.06 * op : 1;
       (o.edge.material as THREE.LineBasicMaterial).opacity = op;
       o.g.visible = op > 0.01;
-      const text = proof && lv?.[j] ? lv[j]!.label : TOWERS[j];
+      const text = proof && lv?.[j] && !lv[j]!.hidden ? lv[j]!.label : TOWERS[j];
       if (text !== o.text || !o.w) {
         o.lab.textContent = o.text = text;
         o.w = o.lab.offsetWidth;

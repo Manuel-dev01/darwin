@@ -29,9 +29,21 @@ export function TxNote({ t, ok }: { t: TxState; ok: string }) {
         )}
       </div>
     );
+  if (t.status === "unconfirmed")
+    return (
+      <div className="stack small" style={{ border: "2px dashed var(--color-text)", padding: "10px 12px", gap: 4 }} role="status">
+        <strong>Waiting for confirmation</strong>
+        <span>{t.error}</span>
+        {t.hash && (
+          <a href={txUrl(t.hash)} target="_blank" rel="noreferrer">
+            View on Uniscan ↗
+          </a>
+        )}
+      </div>
+    );
   return (
     <div className="stack small" style={{ border: "2px solid var(--color-accent)", padding: "10px 12px", gap: 4 }} role="alert">
-      <strong className="neg">Transaction {t.hash ? "reverted" : "not sent"}</strong>
+      <strong className="neg">Transaction {t.hash ? "did not go through" : "not sent"}</strong>
       <span>{t.error}</span>
       {t.hash && (
         <a href={txUrl(t.hash)} target="_blank" rel="noreferrer">

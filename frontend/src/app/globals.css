@@ -136,7 +136,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .input { width: 100%; font: 600 15px var(--font-body); padding: 12px; min-height: 46px; border: 1px solid var(--color-divider); background: var(--color-bg); color: var(--color-text); border-radius: 0; }
 .input-big { font-size: 22px; min-height: 52px; }
 .unit { display: flex; align-items: center; padding: 0 14px; border: 1px solid var(--color-divider); border-left: none; font-weight: 600; min-width: 84px; }
-.linkbtn { background: none; border: none; padding: 0; color: var(--color-accent); font: inherit; cursor: pointer; }
+.linkbtn { background: none; border: none; padding: 6px 0; margin: -6px 0; color: var(--color-accent); font: inherit; cursor: pointer; }
 .linkbtn:hover { text-decoration: underline; }
 
 /* bars */
@@ -153,6 +153,7 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .brand:hover { color: var(--color-text); text-decoration: none; }
 .brand-mark { width: 12px; height: 12px; background: var(--color-accent); display: inline-block; }
 .tabs { display: flex; flex: 1 1 400px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
+@media (max-width: 900px) { .tabs { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } }
 .tab { color: var(--dw-mute); padding: 19px 11px 17px; font-size: 14px; border-bottom: 3px solid transparent; white-space: nowrap; flex: none; }
 .tab:hover { color: var(--color-text); text-decoration: none; }
 .tab[aria-current="page"] { color: var(--color-text); border-bottom-color: var(--color-accent); }
@@ -166,10 +167,11 @@ code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; 
 .main { padding: 32px 24px 96px; display: flex; flex-direction: column; gap: 32px; }
 
 .table-scroll { overflow-x: auto; }
+.lb-mini { grid-template-columns: 36px minmax(0,1fr) 110px 64px 76px; }
 .lb-row { display: grid; gap: 12px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--dw-line); color: var(--color-text); }
 a.lb-row:hover { background: var(--dw-tint); text-decoration: none; color: var(--color-text); }
 .lb-head { padding: 8px 0; border-bottom: 2px solid var(--color-divider); align-items: end; }
-.th { background: none; border: none; padding: 0; font: 600 11px var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dw-mute); text-align: left; }
+.th { background: none; border: none; padding: 8px 0; margin: -8px 0; font: 600 11px var(--font-body); letter-spacing: 0.08em; text-transform: uppercase; color: var(--dw-mute); text-align: left; }
 button.th { cursor: pointer; }
 button.th[aria-sort="descending"] { color: var(--color-text); }
 
@@ -223,4 +225,26 @@ button.th[aria-sort="descending"] { color: var(--color-text); }
   .proof3 > div:last-child { border-bottom: 0; }
   .role-row { grid-template-columns: 1fr auto; gap: 6px 16px; padding: 20px 0; }
   .role-row h6 { grid-column: 1 / -1; }
+}
+
+/* epoch feed rows, replay panel and tiles */
+.epoch-row { display: grid; grid-template-columns: minmax(72px, 120px) minmax(0, 1fr); gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--dw-line); }
+.replay-panel { height: 100vh; height: 100svh; }
+.replay-val { font: 800 24px/1.1 var(--font-heading); }
+
+@media (max-width: 640px) {
+  /* M8: iOS zooms into inputs under 16 px */
+  .input, .input.mono { font-size: 16px; }
+  /* M2: the overview mini leaderboard keeps the name column readable */
+  .lb-mini { grid-template-columns: 26px minmax(0, 1fr) 62px 66px; gap: 8px; }
+  /* M15: the epoch feed stacks its date over the details */
+  .epoch-row { grid-template-columns: 1fr; gap: 10px; }
+  /* M4: replay tiles */
+  .replay-val { font-size: clamp(15px, 4.6vw, 20px); }
+  .replay-tiles .ellipsis { font-size: 10px; }
+  /* M1: chapter cards sit at the top, so the towers stay visible below them */
+  .chapter { align-items: flex-start; }
+  .chapter-in { padding-top: 16px; padding-bottom: 96px; }
+  .card-ch { background: color-mix(in srgb, var(--color-bg) 90%, transparent); padding: 16px 16px 18px; }
+  .card-ch p { font-size: 15px !important; }
 }

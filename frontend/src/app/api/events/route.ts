@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { loadEvents } from "@/lib/events-server";
 
 export const dynamic = "force-dynamic";
+// the RPC fallback scans ~50 chunks; give it room instead of the platform default
+export const maxDuration = 60;
 
 export async function GET() {
   try {

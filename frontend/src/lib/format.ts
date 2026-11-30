@@ -3,6 +3,10 @@ import { formatUnits } from "viem";
 const MINUS = "−";
 export const signed = (n: number, s: string) => (n > 0 ? "+" : n < 0 ? MINUS : "") + s;
 
+/** Performance fee from bps, keeping up to two decimals: 1250 -> "12.5%", 40 -> "0.4%". */
+export function feePct(bps: number): string {
+  return `${Number((bps / 100).toFixed(2))}%`;
+}
 export function pct(x: number, digits = 1): string {
   return (x * 100).toFixed(digits) + "%";
 }

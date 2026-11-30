@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { usePool } from "@/lib/pool";
 import { useWallet } from "@/lib/wallet";
 import { ago, short } from "@/lib/format";
 import { useNow, useTheme } from "./hooks";
-import { offOracle } from "./ui";
+import { gateBps, offOracle } from "./ui";
 
 const NAV = [
   ["/app", "Overview"],
@@ -82,19 +82,40 @@ function Banners() {
         </div>
       </div>,
     );
-  if (p && p.oracleFresh && p.oraclePrice && offOracle(p))
+  if (p && p.oracleFresh && p.oraclePrice && offOracle(p)) {
+    const g = gateBps(p);
+    const lim = p.config.maxOracleDevBps;
+    const spotOk = (g.spot ?? 0) <= lim;
     out.push(
       <div key="dev" className="banner">
         <div className="wrap banner-in">
           <span className="tag tag-accent">PRICE GATE</span>
           <span style={{ flex: 1, minWidth: 240 }}>
-            The pool price is {Math.round((Math.abs(p.poolPrice - p.oraclePrice) / p.oraclePrice) * 10_000)} bps from Chainlink (limit {p.config.maxOracleDevBps}). Deposits and settlement wait until an arbitrage swap closes the gap. <strong>Withdrawals stay open.</strong>
+            {spotOk
+              ? `The pool is back within range of Chainlink, but its 5-minute average is still ${Math.round(g.twap ?? 0)} bps away (limit ${lim}). Deposits and settlement reopen within a few minutes as the average catches up.`
+              : `The pool price is ${Math.round(g.spot ?? 0)} bps from Chainlink (limit ${lim}). Deposits and settlement wait until an arbitrage swap closes the gap.`}{" "}
+            <strong>Withdrawals stay open.</strong>
           </span>
         </div>
       </div>,
     );
+  }
   void dataUpdatedAt;
   return <>{out}</>;
+}
+
+function WalletError() {
+  const w = useWallet();
+  if (!w.error) return null;
+  return (
+    <div className="banner" role="alert">
+      <div className="wrap banner-in">
+        <span className="tag tag-accent">WALLET</span>
+        <span style={{ flex: 1, minWidth: 240 }}>{w.error}</span>
+        <button className="btn btn-secondary" onClick={() => w.clearError()}>Dismiss</button>
+      </div>
+    </div>
+  );
 }
 
 function ChainGuard() {
@@ -114,7 +135,11 @@ function ChainGuard() {
 export function AppShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { theme, cycle } = useTheme();
-  const active = (href: string) => (href === "/app" ? path === "/app" : path.startsWith(href));
+  const active = (href: string) => (href === "/app" ? path === "/app" : path === href || path.startsWith(href + "/"));
+  // M7: on phones the tab strip scrolls; keep the current tab in view
+  useEffect(() => {
+    document.querySelector('.tab[aria-current="page"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [path]);
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       <TestnetBar />
@@ -145,6 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <ChainGuard />
+      <WalletError />
       <Banners />
       <main className="wrap main" style={{ flex: 1 }}>{children}</main>
       <Footer />

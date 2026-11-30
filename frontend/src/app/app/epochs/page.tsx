@@ -42,12 +42,17 @@ export default function Epochs() {
         )}
         {ev.data?.source === "rpc" && (
           <div className="xs mute" style={{ padding: "10px 0" }}>
-            Showing the last ~14 hours only (public RPC log limit). Set ETHERSCAN_API_KEY on the server for full history.
+            Showing the last ~14 hours only: {ev.data.fallbackReason ?? "full history is unavailable"}, and the public RPC returns at most 1,000 blocks of logs per call.
+          </div>
+        )}
+        {ev.data?.truncated && (
+          <div className="xs mute" style={{ padding: "10px 0" }}>
+            History is longer than the indexer page limit; the newest events may be missing.
           </div>
         )}
         {ev.isLoading &&
           Array.from({ length: 4 }, (_, i) => (
-            <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(72px, 120px) minmax(0,1fr)", gap: 20, padding: "20px 0", borderBottom: "1px solid var(--dw-line)" }}>
+            <div key={i} className="epoch-row">
               <div className="stack" style={{ gap: 8 }}>
                 <Skel w="70%" h={26} />
                 <Skel w="60%" h={10} />
@@ -66,12 +71,13 @@ export default function Epochs() {
           </div>
         )}
         {list.slice(0, shown).map((s) => {
-          const moves = Object.entries(s.deltas)
-            .map(([id, d]) => ({ id: Number(id), d, r: s.returns[Number(id)] }))
-            .sort((a, b) => b.d - a.d);
+          const ids = [...new Set([...Object.keys(s.weights), ...Object.keys(s.deltas ?? {})].map(Number))];
+          const moves = ids
+            .map((id) => ({ id, d: s.deltas ? (s.deltas[id] ?? 0) : null, r: s.returns[id] }))
+            .sort((a, b) => (b.d ?? s.weights[b.id] ?? 0) - (a.d ?? s.weights[a.id] ?? 0));
           const gas = s.callbacks.reduce((a, h) => a + Number(ev.data?.txs[h]?.gasUsed ?? 0), 0);
           return (
-            <article key={s.epoch} id={`e${s.epoch}`} style={{ display: "grid", gridTemplateColumns: "minmax(72px, 120px) minmax(0,1fr)", gap: 20, padding: "20px 0", borderBottom: "1px solid var(--dw-line)" }}>
+            <article key={s.epoch} id={`e${s.epoch}`} className="epoch-row">
               <div className="stack" style={{ gap: 4 }}>
                 <span className="big" style={{ fontSize: 30 }}>
                   #{s.epoch}
@@ -89,6 +95,7 @@ export default function Epochs() {
                     {s.dueBlock !== null ? `Settled ${s.block - s.dueBlock} blocks after EpochDue` : s.epoch === 0 ? "Genesis settlement" : ""}
                     {s.callbacks.length > 1 ? ` · ${s.callbacks.length} callbacks` : ""}
                     {gas ? ` · ${(gas / 1e6).toFixed(2)}M gas` : ""} · vault {usd(s.nav)}
+                    {s.nudges.length ? ` · ${s.nudges.length} keeper nudge${s.nudges.length > 1 ? "s" : ""} from swaps while it was stalled` : ""}
                   </span>
                 </div>
                 {s.notes.length > 0 && <div className="small">{s.notes.join(" · ")}</div>}
@@ -98,7 +105,9 @@ export default function Epochs() {
                       <span className="ellipsis">{nameOf(m.id)}</span>
                       <span className="row nowrap" style={{ gap: 10 }}>
                         {m.r !== undefined && <span className={`xs ${m.r < -5e-6 ? "neg" : "mute"}`}>{sbps(m.r * 1e4, 1)}</span>}
-                        <strong className={m.d < -0.0005 ? "neg" : undefined}>{spp(m.d)}</strong>
+                        <strong className={m.d !== null && m.d < -0.0005 ? "neg" : undefined} title={m.d === null ? "previous settlement not loaded" : undefined}>
+                          {m.d === null ? "—" : spp(m.d)}
+                        </strong>
                       </span>
                     </div>
                   ))}

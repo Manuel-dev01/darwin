@@ -5,14 +5,15 @@ import { useMemo, useState } from "react";
 import type { Abi } from "viem";
 import { darwinHookAbi } from "@/abi/generated";
 import { usePool, type Snapshot, type SleeveView } from "@/lib/pool";
-import { history, probationHistory, settlements, useEvents, type EventsPayload, type Settlement } from "@/lib/events";
+import { history, occupancyStart, probationHistory, settlements, sleeveEvents, useEvents, type EventsPayload, type Settlement } from "@/lib/events";
 import { POOL_KEY, D, addrUrl } from "@/lib/deployment";
-import { ago, num, pct, sbps, short, spct, spp, units, usd } from "@/lib/format";
+import { feePct, num, pct, sbps, short, spct, spp, units, usd } from "@/lib/format";
 import { MAX_TICK, MIN_TICK, priceFromTick, probationPasses } from "@/lib/math";
 import { useTx, useWallet } from "@/lib/wallet";
 import { useUser } from "@/lib/user";
 import { Kpi, Skel, SkelKpis, StatusTag, Tx } from "@/components/ui";
 import { TxNote } from "@/components/TxNote";
+import { ExitClaim } from "@/components/ExitClaim";
 import { useNow } from "@/components/hooks";
 
 export default function CuratorPage() {
@@ -27,8 +28,8 @@ export default function CuratorPage() {
       <>
         <div className="stack" style={{ gap: 12 }}>
           <Skel w={120} h={12} />
-          <Skel w={280} h={40} />
-          <Skel w={420} h={12} />
+          <Skel w="60%" h={40} />
+          <Skel w="90%" h={12} />
         </div>
         <SkelKpis />
         <div className="skel" style={{ height: 180 }} />
@@ -48,21 +49,24 @@ export default function CuratorPage() {
         </Link>
       </div>
     );
-  return <Detail p={p} s={s} list={list} ev={ev.data} />;
+  return <Detail p={p} s={s} list={list} ev={ev.data} evError={!!ev.error} />;
 }
 
-function Detail({ p, s, list, ev }: { p: Snapshot; s: SleeveView; list: Settlement[]; ev: EventsPayload | undefined }) {
+function Detail({ p, s, list, ev, evError }: { p: Snapshot; s: SleeveView; list: Settlement[]; ev: EventsPayload | undefined; evError: boolean }) {
   const w = useWallet();
   const mine = !!w.address && w.address.toLowerCase() === s.raw.curator.toLowerCase();
   const bench = p.sleeves.find((x) => x.isPassive);
   const live = p.sleeves.filter((x) => x.status === "Live" && !x.isPassive).sort((a, b) => b.weight - a.weight);
   const rank = s.status === "Live" && !s.isPassive ? live.indexOf(s) + 1 : undefined;
   const last = list[list.length - 1];
-  const d = last?.deltas[s.id];
-  const hist = history(list, s.id);
-  const registered = ev?.events.find((e) => e.name === "SleeveRegistered" && Number(e.args.sleeveId) === s.id);
-  const promoted = ev?.events.find((e) => e.name === "SleevePromoted" && Number(e.args.sleeveId) === s.id);
-  const clawed = (ev?.events ?? []).filter((e) => e.name === "PerfFeeClawedBack" && Number(e.args.sleeveId) === s.id).reduce((a, e) => a + BigInt(e.args.shares as string), 0n);
+  const d = last?.deltas?.[s.id];
+  const mineEv = sleeveEvents(ev, s.id);
+  const hist = history(list, s.id, occupancyStart(ev, s.id));
+  const registered = mineEv.find((e) => e.name === "SleeveRegistered");
+  const promoted = mineEv.find((e) => e.name === "SleevePromoted");
+  const clawed = mineEv.filter((e) => e.name === "PerfFeeClawedBack").reduce((a, e) => a + BigInt(e.args.shares as string), 0n);
+  // "since genesis" only from the registration event itself (status 2 = registered live at genesis), never inferred
+  const liveSub = promoted ? `promoted at #${promoted.args.epochIndex}` : registered && Number(registered.args.status) === 2 ? (s.isPassive ? "present since genesis" : "live since genesis") : "live";
   const prob = s.status === "Probation";
 
   return (
@@ -87,14 +91,14 @@ function Detail({ p, s, list, ev }: { p: Snapshot; s: SleeveView; list: Settleme
         <Kpi k="Weight" v={prob ? "dust" : pct(s.weight)} sub={d === undefined ? "allocator target" : `${spp(d)} at #${last!.epoch}`} />
         <Kpi k="Capital" v={prob ? "—" : usd(s.value)} sub={`${units(s.amount0, 18, 3)} dWETH + ${units(s.amount1, 6, 0)} dUSDC`} />
         <Kpi k="Cum. alpha" v={prob ? "paper" : spct(s.cumAlpha)} tone={!prob && s.cumAlpha < 0 ? "neg" : undefined} sub={bench && !s.isPassive ? `benchmark ${spct(bench.cumAlpha)}` : "the reference every curator is scored against"} />
-        <Kpi k="Epochs scored" v={prob ? `${s.probe.epochs} / ${p.config.probationEpochs}` : String(s.raw.epochsScored)} sub={promoted ? `promoted at #${promoted.args.epochIndex}` : prob ? "paper-trading on probation" : s.isPassive ? "present since genesis" : "live since genesis"} />
+        <Kpi k="Epochs scored" v={prob ? `${s.probe.epochs} / ${p.config.probationEpochs}` : String(s.raw.epochsScored)} sub={prob ? "paper-trading on probation" : s.status === "Retired" ? "retired" : liveSub} />
         <Kpi k="Faults" v={`${s.raw.strikes} / 3`} tone={s.raw.strikes > 0 ? "neg" : undefined} sub="strategy failures at placement" />
-        <Kpi k="Perf fee · stake" v={`${(s.raw.perfFeeBps / 100).toFixed(0)}% · ${s.raw.stakeShares === 0n ? "0" : units(s.raw.stakeShares, 12, 0)}`} sub="fee on excess return only · stake in shares" />
+        <Kpi k="Perf fee · stake" v={`${feePct(s.raw.perfFeeBps)} · ${s.raw.stakeShares === 0n ? "0" : units(s.raw.stakeShares, 12, 0)}`} sub="fee on excess return only · stake in shares" />
       </section>
 
       <Ranges p={p} s={s} bench={bench} />
 
-      {prob && <Probation p={p} s={s} ev={ev} />}
+      {prob && <Probation p={p} s={s} ev={ev} evError={evError} />}
 
       {!prob && (
         <div className="two">
@@ -107,7 +111,7 @@ function Detail({ p, s, list, ev }: { p: Snapshot; s: SleeveView; list: Settleme
             <WeightLine values={hist.map((h) => h.weight)} />
             <div className="between xs mute">
               <span>{hist[0] ? `#${hist[0].epoch}` : ""}</span>
-              <span>{hist.length ? `#${hist[hist.length - 1].epoch} · ${pct(hist[hist.length - 1].weight)}` : "no settlements yet"}</span>
+              <span>{hist.length ? `#${hist[hist.length - 1].epoch} · ${pct(hist[hist.length - 1].weight)}` : evError ? "history unavailable" : "no settlements yet"}</span>
             </div>
           </section>
         </div>
@@ -133,20 +137,20 @@ function Detail({ p, s, list, ev }: { p: Snapshot; s: SleeveView; list: Settleme
             <div>
               <h6 className="mute">Clawed back</h6>
               <strong style={{ fontSize: 18 }} className={clawed > 0n ? "neg" : undefined}>
-                {units(clawed, 12, 2)} shares
+                {evError ? "—" : `${units(clawed, 12, 2)} shares`}
               </strong>
               <div className="xs mute">burned after losing epochs</div>
             </div>
           </div>
           <span className="small mute">
-            The fee is {(s.raw.perfFeeBps / 100).toFixed(0)}% of excess return above the sleeve&apos;s high-water mark, minted as shares into escrow. It vests over 24 epochs, and losses burn unvested shares first.
+            The fee is {feePct(s.raw.perfFeeBps)} of excess return above the sleeve&apos;s high-water mark, minted as shares into escrow. It vests over 24 epochs; later losses burn unvested shares only, and vested shares are the curator&apos;s.
           </span>
         </section>
         <FeeVote p={p} s={s} />
       </div>
 
       {mine && !s.isPassive && (s.status === "Live" || s.status === "Probation") && <Console p={p} s={s} />}
-      {mine && <ExitClaim />}
+      <ExitClaim />
     </>
   );
 }
@@ -367,29 +371,7 @@ function Console({ p, s }: { p: Snapshot; s: SleeveView }) {
   );
 }
 
-function ExitClaim() {
-  const w = useWallet();
-  const now = useNow();
-  const t = useTx();
-  const u = useUser(w.address);
-  const state = u.data ? { shares: u.data.exitShares, unlockAt: u.data.exitUnlockAt } : null;
-  if (!state || state.shares === 0n) return null;
-  const locked = now < state.unlockAt;
-  return (
-    <section className="stack surface" style={{ padding: 20, gap: 10 }}>
-      <h4>Exit claim</h4>
-      <span className="small">
-        {units(state.shares, 12, 2)} shares (stake + vested fees) {locked ? `unlock in ${ago(state.unlockAt - now).replace(" ago", "")}` : "are claimable now"}.
-      </span>
-      <button className="btn btn-primary btn-left" disabled={locked || t.status === "wallet" || t.status === "confirming"} onClick={() => t.run({ address: D.hook, abi: darwinHookAbi as Abi, functionName: "claimExit", args: [POOL_KEY] })}>
-        Claim exit shares
-      </button>
-      <TxNote t={t} ok="Shares paid to your wallet." />
-    </section>
-  );
-}
-
-function Probation({ p, s, ev }: { p: Snapshot; s: SleeveView; ev: EventsPayload | undefined }) {
+function Probation({ p, s, ev, evError }: { p: Snapshot; s: SleeveView; ev: EventsPayload | undefined; evError: boolean }) {
   const req = p.config.probationEpochs;
   const hist = probationHistory(ev, s.id);
   const done = s.probe.epochs;
@@ -399,7 +381,8 @@ function Probation({ p, s, ev }: { p: Snapshot; s: SleeveView; ev: EventsPayload
     const h = hist.find((x) => x.epochs === i + 1);
     if (i >= done) return { k: i, bg: "transparent", border: i === done ? "var(--color-text)" : "var(--dw-line)", fg: "var(--dw-mute)", label: i + 1 === req ? "min" : "" };
     const ahead = h ? h.cumVirtual - Math.abs(h.cumVirtual) / 5 > h.cumPassive : null;
-    return { k: i, bg: ahead === false ? "var(--color-accent)" : "var(--color-text)", border: ahead === false ? "var(--color-accent)" : "var(--color-text)", fg: "var(--color-bg)", label: h ? `#${h.epoch}` : "" };
+    if (ahead === null) return { k: i, bg: "repeating-linear-gradient(45deg, var(--color-divider) 0 2px, transparent 2px 6px)", border: "var(--color-divider)", fg: "var(--dw-mute)", label: "?" };
+    return { k: i, bg: ahead === false ? "var(--color-accent)" : "var(--color-text)", border: ahead === false ? "var(--color-accent)" : "var(--color-text)", fg: "var(--color-bg)", label: `#${h!.epoch}` };
   });
   const toPath = (vals: number[], min: number, max: number) => (vals.length < 2 ? "" : "M" + vals.map((v, i) => `${((i / (vals.length - 1)) * 400).toFixed(1)},${(130 - ((v - min) / (max - min || 1)) * 120).toFixed(1)}`).join("L"));
   const hv = hist.map((h) => h.cumVirtual - Math.abs(h.cumVirtual) / 5);
@@ -447,7 +430,7 @@ function Probation({ p, s, ev }: { p: Snapshot; s: SleeveView; ev: EventsPayload
           </div>
           {hist.length < 2 ? (
             <div className="small mute" style={{ height: 150, display: "grid", placeItems: "center", border: "1px dashed var(--dw-line)" }}>
-              {hist.length === 0 ? "No probation epoch scored yet" : "One epoch scored; the chart starts at two"}
+              {evError ? "Probation history is unavailable right now" : hist.length === 0 ? (done ? "Scored epochs are outside the loaded history" : "No probation epoch scored yet") : "One epoch scored; the chart starts at two"}
             </div>
           ) : (
             <svg viewBox="0 0 400 140" preserveAspectRatio="none" style={{ width: "100%", height: 150, display: "block" }}>

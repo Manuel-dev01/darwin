@@ -21,7 +21,9 @@ const HINTS = [
   "front view = live leaderboard",
 ];
 
-const CH = [
+type Live = { epochMin: number; probEpochs: number; agent: "Probation" | "Live" | "Retired" | "None" | undefined };
+
+const chapters = (l: Live) => [
   {
     id: "ch-1",
     n: "—",
@@ -41,20 +43,23 @@ const CH = [
     n: "02",
     t: "Scored against holding",
     b: "Every epoch, each sleeve is marked to a Chainlink price and compared with simply holding its starting tokens. Above the plane is alpha; below it is a loss.",
-    k: "30-minute epochs on testnet. Settlement triggered by Reactive Network.",
+    k: `${l.epochMin}-minute epochs on testnet. Settlement triggered by Reactive Network.`,
   },
   {
     id: "ch-4",
     n: "03",
     t: "Capital follows skill",
-    b: "The allocator moves weight toward curators that beat holding and away from those that lose money. A passive full-range benchmark always keeps a share, and a small floor lets any sleeve earn its way back.",
+    b: "The allocator moves weight toward curators that beat holding and away from those that trail it. A passive full-range benchmark always keeps a share, and a small floor lets any sleeve earn its way back.",
     k: "Capital moves as internal ERC-6909 claims: zero token transfers.",
   },
   {
     id: "ch-5",
     n: "04",
     t: "Probation for newcomers",
-    b: "Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, paper-trades on a dust position. It has to beat the passive benchmark over 6 epochs, after a 20% haircut, before it gets real capital.",
+    b:
+      l.agent === "Live"
+        ? `Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, paper-traded on a dust position until it beat the passive benchmark over ${l.probEpochs} epochs, after a 20% haircut. It now runs real capital.`
+        : `Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, paper-trades on a dust position. It has to beat the passive benchmark over ${l.probEpochs} epochs, after a 20% haircut, before it gets real capital.`,
     k: "Fees only on excess return, vested over 24 epochs, clawed back on later losses.",
   },
 ];
@@ -82,11 +87,11 @@ function liveTowers(p: Snapshot | undefined): (LiveTower | null)[] | null {
   });
   const prob = found[4];
   if (prob?.status === "Probation") out[4] = { label: `${prob.info.name} · probation`, height: 1.2, x: xs[Math.min(4, live.length)] };
-  return out;
+  return out.map((t) => t ?? { hidden: true, label: "", height: 0.01, x: 0 });
 }
 
 export default function Landing() {
-  const { data: p } = usePool();
+  const { data: p, error: poolError, refetch } = usePool();
   const ev = useEvents();
   const now = useNow();
   const { theme, cycle } = useTheme();
@@ -99,6 +104,7 @@ export default function Landing() {
   const live = p?.sleeves.filter((s) => s.status === "Live" && !s.isPassive).length ?? 0;
   const prob = p?.sleeves.filter((s) => s.status === "Probation").length ?? 0;
   const towers = useMemo(() => liveTowers(p), [p]);
+  const CH = chapters({ epochMin: (p?.config.epochLength ?? 1800) / 60, probEpochs: p?.config.probationEpochs ?? 6, agent: p?.sleeves.find((s) => s.info.name === "Signed Range Agent")?.status });
 
   return (
     <div style={{ background: "var(--color-bg)" }}>
@@ -172,7 +178,20 @@ export default function Landing() {
                 <div>
                   <h6 className="mute">Epoch</h6>
                   <span className="big">{p ? `#${p.state.epochIndex}` : "—"}</span>
-                  <div className="xs mute">{st ? st.line : "reading Unichain Sepolia…"}</div>
+                  <div className="xs mute">
+                    {st ? (
+                      st.line
+                    ) : poolError ? (
+                      <>
+                        Couldn&apos;t reach Unichain Sepolia ·{" "}
+                        <button className="linkbtn" onClick={() => refetch()}>
+                          retry
+                        </button>
+                      </>
+                    ) : (
+                      "reading Unichain Sepolia…"
+                    )}
+                  </div>
                 </div>
                 <div>
                   <h6 className="mute">Curators</h6>
@@ -193,6 +212,8 @@ export default function Landing() {
                       </>
                     ) : ev.isLoading ? (
                       "loading…"
+                    ) : ev.error ? (
+                      "history unavailable"
                     ) : (
                       ""
                     )}
