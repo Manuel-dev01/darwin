@@ -19,7 +19,7 @@ export function useEvents() {
   });
 }
 
-const feeUsd = (raw: unknown) => "$" + (Number(raw) / 1e6).toFixed(Number(raw) < 10_000 ? 4 : 2);
+const feeUsd = (raw: unknown) => (Number(raw) < 100 ? "<$0.0001" : "$" + (Number(raw) / 1e6).toFixed(Number(raw) < 10_000 ? 4 : 2));
 
 const RETIRE_REASON: Record<number, string> = { 1: "three strategy faults", 2: "probation expired", 3: "curator exit" };
 
@@ -66,7 +66,8 @@ export function settlements(p: EventsPayload | undefined, nameOf: (id: number) =
     prev = weights;
 
     const same = byEpoch.get(epoch) ?? [];
-    const due = same.find((e) => e.name === "EpochDue");
+    // the latest EpochDue at or before the settle: a gate-blocked attempt is retried by a later re-emit
+    const due = same.filter((e) => e.name === "EpochDue" && e.block <= s.block).pop();
     const callbacks = [s.tx, ...same.filter((e) => e.name === "ReallocationStep" && e.tx !== s.tx).map((e) => e.tx)].filter((h, i, a) => a.indexOf(h) === i);
     const notes: string[] = [];
     for (const e of same) {

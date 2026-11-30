@@ -94,11 +94,11 @@ export default function Epochs() {
                 {s.notes.length > 0 && <div className="small">{s.notes.join(" · ")}</div>}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 220px), 1fr))", gap: "6px 20px" }}>
                   {moves.map((m) => (
-                    <div key={m.id} className="between line-b" style={{ fontSize: 14, padding: "4px 0", alignItems: "center" }}>
-                      <span>{nameOf(m.id)}</span>
-                      <span className="row" style={{ gap: 10 }}>
-                        {m.r !== undefined && <span className={`xs ${m.r < 0 ? "neg" : "mute"}`}>{sbps(m.r * 1e4, 1)}</span>}
-                        <strong className={m.d < 0 ? "neg" : undefined}>{spp(m.d)}</strong>
+                    <div key={m.id} className="between line-b" style={{ fontSize: 14, padding: "4px 0", alignItems: "center", flexWrap: "nowrap" }}>
+                      <span className="ellipsis">{nameOf(m.id)}</span>
+                      <span className="row nowrap" style={{ gap: 10 }}>
+                        {m.r !== undefined && <span className={`xs ${m.r < -5e-6 ? "neg" : "mute"}`}>{sbps(m.r * 1e4, 1)}</span>}
+                        <strong className={m.d < -0.0005 ? "neg" : undefined}>{spp(m.d)}</strong>
                       </span>
                     </div>
                   ))}
