@@ -2,100 +2,306 @@
 
 > Curators compete on the same tape. The pool keeps score. Capital follows proven skill.
 
-Darwin is a Uniswap v4 hook. Several curators each run a hook-owned liquidity "sleeve" inside one hook-exclusive pool.
+[![CI](https://github.com/Manuel-dev01/darwin/actions/workflows/test.yml/badge.svg)](https://github.com/Manuel-dev01/darwin/actions/workflows/test.yml)
+· **Live app: https://darwin-hook.vercel.app** · Unichain Sepolia · hook source-verified on
+[Uniscan](https://sepolia.uniscan.xyz/address/0x9797C655b26F5Fe344F7119342bcABb6B89c38C0#code)
 
-- **Scoring.** Every epoch, each sleeve is marked to a Chainlink price and scored against its own HODL basket.
-- **Allocation.** A no-regret allocator moves depositor capital toward the curators who have proven skill.
-- **Claims-only.** Reallocation uses ERC-6909 claims only. ERC-20 tokens move only on deposit and withdraw.
-- **Automation.** A Reactive Network contract drives the epochs.
+Darwin is a Uniswap v4 hook that runs a tournament of liquidity curators inside a single pool. Every curator manages a
+"sleeve" of the same depositors' capital, trades against the same swaps, and is scored every epoch against a Chainlink
+price. A no-regret allocator moves capital toward the curators that beat holding and away from the ones that don't.
+New curators paper-trade on a dust position until they prove themselves. Capital moves between curators as ERC-6909
+claims, without a single token transfer, and Reactive Network runs the epochs with no keeper and no manual calls.
 
-**Status:** under active development for the UHI11 Hookathon. See [ARCHITECTURE.md](ARCHITECTURE.md) for how the contracts fit together; the test matrix lands here as the build progresses.
+## Contents
 
-## Live on testnet
+- [The problem](#the-problem)
+- [How Darwin works](#how-darwin-works)
+- [Try it in five minutes](#try-it-in-five-minutes)
+- [Live deployment](#live-deployment)
+- [Partner integrations](#partner-integrations)
+- [Uniswap v4 features used](#uniswap-v4-features-used)
+- [Evidence](#evidence)
+- [Research: a 30-day replay on real prices](#research-a-30-day-replay-on-real-prices)
+- [Repository map](#repository-map)
+- [Build, test and run](#build-test-and-run)
+- [Security model and known limits](#security-model-and-known-limits)
+- [Documentation](#documentation)
 
-Unichain Sepolia (1301), all addresses in [deployments/1301.json](deployments/1301.json):
+## The problem
+
+Liquidity curation runs on self-reported numbers. Every manager trades in their own pool, over their own window, against
+a baseline they chose, so track records can't be compared. Nothing takes capital away from a manager who keeps losing it.
+Vaults that let outsiders manage money either trust a whitelist or let anyone in with no record. And the most ambitious
+v4 liquidity manager so far, Bunni v2, lost $8.4M to a rounding bug in its withdrawal accounting.
+
+Darwin puts every curator on the same tape and lets the pool keep score:
+
+- **Comparable.** One pool, one price path, one oracle, one formula: a sleeve's value against holding its own epoch-start
+  tokens, both marked to Chainlink. Pool-price manipulation cannot move a score.
+- **Accountable.** Weight follows measured excess return. Performance fees are charged only above holding and a
+  high-water mark, vest over 24 epochs, and are clawed back by later losses.
+- **Open, but earned.** Anyone can register a strategy contract. It paper-trades on probation until its score, after a
+  20% haircut, beats the passive benchmark's.
+- **Provable accounting.** Ledgers in exact claim units, every rounding step in the vault's favour, 13 invariants and a
+  Bunni-class fuzz of 10,000 tiny withdrawals.
+
+## How Darwin works
+
+```mermaid
+flowchart LR
+    D[Depositors] -- "deposit any mix<br/>withdraw in kind" --> H
+    C[Curators<br/>strategy contracts, EIP-712 agents] -- "register + stake" --> H
+    T[Traders] -- swaps --> PM[(Uniswap v4<br/>PoolManager)]
+    PM -- "beforeSwap / afterSwap" --> H["DarwinHook<br/>one pool, many sleeves"]
+    H -- "EpochDue event" --> R[Reactive RSC<br/>on Lasna]
+    R -- "callback: settle, reallocate" --> H
+    O[Chainlink<br/>ETH/USD, USDC/USD] -- mark --> H
+    H -- "ERC-6909 claims only" --> PM
+```
+
+1. **Compete.** Each curator runs a hook-owned liquidity sleeve in one hook-exclusive pool. A curator is a strategy
+   contract that answers `proposeRanges(poolId, oracleTick, poolTick, tickSpacing)`. The hook enforces width, offset and
+   value guardrails on every placement.
+2. **Score.** Every 30-minute epoch, each sleeve is marked to Chainlink and compared with holding the tokens it started
+   the epoch with: `r = (V1 − H1) / V0`.
+3. **Allocate.** A Hedge (multiplicative-weights) allocator moves weight toward sleeves with positive excess return. An
+   exploration floor lets any sleeve earn its way back, and a passive full-range benchmark always holds a share.
+4. **Automate.** A swap past the epoch boundary emits `EpochDue`. Darwin's Reactive Smart Contract reacts and calls back
+   to settle and reallocate. Deposits and settlement wait whenever the pool is more than 1% from Chainlink (spot or
+   5-minute TWAP). Withdrawals never touch the oracle and never wait.
+
+The full design, with an epoch traced end to end, the accounting model, probation and every safety rail, is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Try it in five minutes
+
+Everything below runs on testnet with free test tokens.
+
+| Step | Where | What you'll see |
+|---|---|---|
+| 1. The idea in 60 seconds | [darwin-hook.vercel.app](https://darwin-hook.vercel.app) | A scroll-driven 3D walk-through. Its last chapter ranks the towers by the live weights. |
+| 2. The live pool | [/app](https://darwin-hook.vercel.app/app) | The current epoch and its countdown, vault value, share price, the curator-voted fee, oracle status and allocation. |
+| 3. Who is winning | [/app/leaderboard](https://darwin-hook.vercel.app/app/leaderboard) | Every curator with the benchmark pinned: weight, capital, excess return, faults, fee, stake and trend. |
+| 4. Proof that Reactive runs it | [/app/epochs](https://darwin-hook.vercel.app/app/epochs) | Every settlement with its callback txs and the blocks from trigger to settlement. Two checks are read from each receipt: sent through Reactive's callback proxy, and zero ERC-20 transfers. |
+| 5. One curator up close | [/app/curator/1](https://darwin-hook.vercel.app/app/curator/1) | Its live ranges against the pool and Chainlink prices, return per epoch, capital over time and fee escrow. |
+| 6. Be a depositor | [/app/vault](https://darwin-hook.vercel.app/app/vault) | Connect a wallet on Unichain Sepolia, mint test dWETH/dUSDC, deposit any mix, withdraw in kind. |
+| 7. Be a curator | [/app/curate](https://darwin-hook.vercel.app/app/curate) | Register a strategy (a deployed reference strategy is one click), stake and set a fee, then follow the probation tracker. |
+| 8. Check it on-chain | [Uniscan](https://sepolia.uniscan.xyz/address/0x9797C655b26F5Fe344F7119342bcABb6B89c38C0) · [Reactive Lasna](https://lasna.reactscan.net/address/0x77D268ce650027b0c00afE0cc6923d342fC1ddDF) | The verified hook source and the RSC. |
+| 9. Run the proofs | this repo | `forge test` ([below](#build-test-and-run)). The browser sweep and wallet E2E are in [frontend/e2e](frontend/e2e). |
+
+Steps 6 and 7 need a little Unichain Sepolia ETH for gas ([faucets](https://docs.unichain.org/docs/tools/faucets); it
+can also be bridged from Sepolia ETH). Test tokens are minted in the app.
+
+## Live deployment
+
+Unichain Sepolia (chain 1301). Every contract is source-verified on Uniscan. The full list, including linked libraries,
+strategies and test tokens, is in [deployments/1301.json](deployments/1301.json).
 
 | Contract | Address |
 |---|---|
-| DarwinHook (flags `0x38C0`) | `0x9797C655b26F5Fe344F7119342bcABb6B89c38C0` |
+| DarwinHook (flags `0x38C0`) | [`0x9797C655b26F5Fe344F7119342bcABb6B89c38C0`](https://sepolia.uniscan.xyz/address/0x9797C655b26F5Fe344F7119342bcABb6B89c38C0#code) |
 | DarwinExtension | `0x6075029297dfCB7835d1a75f6a675D25014994da` |
 | DarwinLens | `0x22cC2625370f849E30BF8812732Dc417FE087513` |
 | ChainlinkOracleAdapter (ETH/USD, USDC/USD) | `0x86453aC89b5ad066de37152Aa25A020693CE48eb` |
 | DarwinCallbackReceiver | `0x96F4cdfd1268cB86B9151c6Ec5c2cFA3958c07B4` |
-| DarwinReactive (Reactive Lasna, 5318007) | `0x77D268ce650027b0c00afE0cc6923d342fC1ddDF` |
+| DarwinReactive (Reactive Lasna, 5318007) | [`0x77D268ce650027b0c00afE0cc6923d342fC1ddDF`](https://lasna.reactscan.net/address/0x77D268ce650027b0c00afE0cc6923d342fC1ddDF) |
 
-Every Unichain Sepolia contract above is source-verified on Uniscan
-([DarwinHook](https://sepolia.uniscan.xyz/address/0x9797C655b26F5Fe344F7119342bcABb6B89c38C0#code)), along with the
-linked libraries, the strategies and the test tokens.
+The live pool's curators are:
+- a passive full-range benchmark;
+- VolBand, whose range width follows realised volatility;
+- Momentum Skew;
+- Mean Revert;
+- Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, which entered on probation.
 
-The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our own
-flow bot, since testnet pools have none.
+The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our flow
+bot, because testnet pools have none.
 
-Redeployed on 2026-11-26 with the allocator settings from the replay ([test/sim/RESULTS.md](test/sim/RESULTS.md)).
+**Every epoch of this deployment so far was settled by Reactive, two blocks after its trigger, with zero ERC-20
+transfers.** Each settlement is three callbacks: settle, then two reallocation batches.
 
-**Epoch 1 of the current deployment, settled by Reactive (2026-11-26):**
+| Epoch | Trigger: a swap emits `EpochDue` | Settle callback | Reallocation callbacks | Gas, all callbacks |
+|---|---|---|---|---|
+| 1 | [`0xd07faf9c…57ff`](https://sepolia.uniscan.xyz/tx/0xd07faf9cc3565a4c97904d38547111f394dceda9104539ad1080d192597657ff) | [`0x74ba5505…a4eb`](https://sepolia.uniscan.xyz/tx/0x74ba55055ddeefa56f88754aa5f62f7228d7cb5a002ef01296c46ba804c8a4eb) | [`0x1401ebe1…6d11`](https://sepolia.uniscan.xyz/tx/0x1401ebe1ab3877136a3af9e96c3605beb547066f2e1b717e5c79ef5579606d11), [`0x31901764…f9f2`](https://sepolia.uniscan.xyz/tx/0x31901764b84918a66669abacc8f0fbc989a0e8094f810fdcb7084b0e43c7f9f2) | 1.70M |
+| 2 | [`0x28ba0ebd…0f5d`](https://sepolia.uniscan.xyz/tx/0x28ba0ebdcf2f62986441c29b84c141efd1eb9f2186874d19410aee297fe30f5d) | [`0xa865250c…10b9`](https://sepolia.uniscan.xyz/tx/0xa865250cd3b41cc327b0f383d71aad05c799291ef15d40ffb7198ab96bfa10b9) | [`0x0d655e16…07ce`](https://sepolia.uniscan.xyz/tx/0x0d655e1671421ce8317d5664b7ef9180b358c8d927f56a0596543292ac4b07ce), [`0xd514fda8…64ec`](https://sepolia.uniscan.xyz/tx/0xd514fda82c7eb0c26b724d96527f4bf4839b80d072d54285936bec4c837b64ec) | 2.57M |
+| 3 | [`0x5aa0894d…6df4`](https://sepolia.uniscan.xyz/tx/0x5aa0894de0aa3587073638f773550c02e80922779995103b8dbb11f51e5b6df4) | [`0xfe884b2a…0795`](https://sepolia.uniscan.xyz/tx/0xfe884b2a9a580ea54e9d12e32203b40a045a7d3fef49820b032be7541cd70795) | [`0x4f5f7de3…f783`](https://sepolia.uniscan.xyz/tx/0x4f5f7de38c4e59a1bdcd2d86a3c3f8fe533037019b27df6ca32627439dacf783), [`0x63df0fab…1329`](https://sepolia.uniscan.xyz/tx/0x63df0fab5372117abbdfde509ab9b608fa6395bd9f42ba134cef66aaa6e21329) | 2.32M |
+| 4 | [`0x64afd94f…01a9`](https://sepolia.uniscan.xyz/tx/0x64afd94f6f8cd12be5468f332010ee8c5d595fa4558f8603f8115757bc7601a9) | [`0xc1c2da71…e4b5`](https://sepolia.uniscan.xyz/tx/0xc1c2da71958d088315d94cd877c46acc9f5492941c6267c2c5ebdc1de409e4b5) | [`0x3b893b14…a5e0`](https://sepolia.uniscan.xyz/tx/0x3b893b14f260b27dcd7ac52df3de5d7d6b628c69cbde719a4cd698ec7fada5e0), [`0xc8c4dc67…ac4e`](https://sepolia.uniscan.xyz/tx/0xc8c4dc67b8a573e45e44daa018037dca1226f077bdc6bb8c53c83a393c68ac4e) | 2.40M |
 
-| Step | Transaction |
+The live feed at [/app/epochs](https://darwin-hook.vercel.app/app/epochs) extends this table as epochs settle.
+
+## Partner integrations
+
+Every integration below is a real code path with tests and testnet transactions. Line numbers are for the current
+`main`.
+
+### Reactive Network: epoch automation
+
+| What | Where |
 |---|---|
-| A swap emits `EpochDue` (block 68873591) | [`0xd07faf9c…57ff`](https://sepolia.uniscan.xyz/tx/0xd07faf9cc3565a4c97904d38547111f394dceda9104539ad1080d192597657ff) |
-| Callback: settle + first reallocation steps (2 blocks later) | [`0x74ba5505…a4eb`](https://sepolia.uniscan.xyz/tx/0x74ba55055ddeefa56f88754aa5f62f7228d7cb5a002ef01296c46ba804c8a4eb) |
-| Callback: reallocation | [`0x1401ebe1…6d11`](https://sepolia.uniscan.xyz/tx/0x1401ebe1ab3877136a3af9e96c3605beb547066f2e1b717e5c79ef5579606d11) |
-| Callback: reallocation done, epoch 2 starts | [`0x31901764…f9f2`](https://sepolia.uniscan.xyz/tx/0x31901764b84918a66669abacc8f0fbc989a0e8094f810fdcb7084b0e43c7f9f2) |
+| The RSC subscribes to the hook's `EpochDue`, `ReallocationStep` and `SleeveOutOfRange`, and to Chainlink's `AnswerUpdated` | [`src/reactive/DarwinReactive.sol:176-181`](src/reactive/DarwinReactive.sol#L176-L181) |
+| `react()` routes each log to a callback, with throttles | [`src/reactive/DarwinReactive.sol:190`](src/reactive/DarwinReactive.sol#L190) |
+| `_request()` emits the cross-chain `Callback` with a gas limit per action | [`src/reactive/DarwinReactive.sol:269`](src/reactive/DarwinReactive.sol#L269) |
+| On Unichain, `onEpochDue` runs `settleEpoch` and the first reallocation batch, each in `try/catch` | [`src/reactive/DarwinCallbackReceiver.sol:113-116`](src/reactive/DarwinCallbackReceiver.sol#L113-L116) |
+| `onReallocate`, `onOutOfRange` (→ `rebalanceSleeve`) and `onOracleMove` | [`src/reactive/DarwinCallbackReceiver.sol:127-171`](src/reactive/DarwinCallbackReceiver.sol#L127-L171) |
+| The hook side: `EpochDue`, and a re-nudge every 15 minutes, from `afterSwap` | [`src/DarwinHook.sol:131-141`](src/DarwinHook.sol#L131-L141) |
+| Tests | `test/unit/reactive/` (RSC and receiver), `test/integration/ReceiverHook.t.sol` (receiver against the real hook), `test/gas/EpochGas.t.sol` (a full pool's epoch fits a 3M-gas callback) |
+| Testnet evidence | the four settled epochs in [Live deployment](#live-deployment) |
 
-All three callbacks come from the Reactive relayer through the callback proxy, and none contains an ERC-20 `Transfer`.
+### Chainlink: the price every score and deposit is marked at
 
-**First epoch settled by Reactive, with no manual call (first deployment, hook `0xb765…38c0`, 2026-11-24):**
-
-| Step | Transaction |
+| What | Where |
 |---|---|
-| A swap emits `EpochDue` | [`0xe8070c68…3472`](https://sepolia.uniscan.xyz/tx/0xe8070c68523ff6c302352ff3d3886affa9e56e4f79796b3a81d1decb5d593472) |
-| The RSC reacts on Lasna | `0x9eb1109148fde821d5f3fefe4e4b20ab3b92665e9543761c4729034f243de850` |
-| Callback: settle + first reallocation steps (7 blocks later) | [`0x8acf77ee…d86b`](https://sepolia.uniscan.xyz/tx/0x8acf77ee9f664734bc877c64a4becdb266d4047e08df2f6b000680fab710d86b) |
-| Callback: reallocation | [`0x986ac4c6…f612`](https://sepolia.uniscan.xyz/tx/0x986ac4c6f5f7a184fabe6f2fd08a0f0ea8d66f4df24d408bbf043ccc85eff612) |
-| Callback: reallocation done, epoch 2 starts | [`0xf170c6a2…4fa6`](https://sepolia.uniscan.xyz/tx/0xf170c6a280f218cd8afa7efa5ed54dedac0c178248005e2bd6f1d94dff204fa6) |
+| Two-feed adapter (ETH/USD ÷ USDC/USD) to a pool `sqrtPriceX96`, with per-feed staleness, sanity checks and an optional L2 sequencer gate | [`src/oracle/ChainlinkOracleAdapter.sol:104-134`](src/oracle/ChainlinkOracleAdapter.sol#L104-L134) |
+| Sleeves marked to the oracle price for scoring | [`src/libraries/MarkToOracle.sol:70`](src/libraries/MarkToOracle.sol#L70) |
+| Spot and 5-minute TWAP gate against the oracle, for deposits and settlement | [`src/libraries/TapeLogic.sol:33-46`](src/libraries/TapeLogic.sol#L33-L46) |
+| Deposits valued at the oracle | [`src/modules/VaultModule.sol:42`](src/modules/VaultModule.sol#L42) |
+| Tests | `test/unit/ChainlinkOracleAdapter.t.sol`, `test/integration/ChainlinkVault.t.sol`, `test/fork/ChainlinkFork.t.sol` (live feed reads) |
+| Testnet evidence | every settlement above is marked at the live Chainlink price |
 
-None of the three callbacks contains an ERC-20 `Transfer` of either pool token: capital moved entirely in ERC-6909 claims.
+### Unichain: where it runs
 
-## Build and test
+| What | Where |
+|---|---|
+| The hook is deployed and verified on Unichain Sepolia. It writes the price tape in `beforeSwap`, and the keeper nudges and the range sentinel run in `afterSwap`. | [`src/DarwinHook.sol:117-141`](src/DarwinHook.sol#L117-L141) |
+| Fork tests against the live deployment | `test/fork/LiveDeployment.t.sol` |
 
-```bash
-forge install            # or: git submodule update --init --recursive
-forge build --sizes
-forge test -vvv
+## Uniswap v4 features used
+
+| Feature | How Darwin uses it | Where |
+|---|---|---|
+| Hook-exclusive pool | `beforeAddLiquidity` always reverts. The hook's own adds skip it, so every position belongs to a sleeve. | [`src/DarwinHook.sol:106`](src/DarwinHook.sol#L106) |
+| ERC-6909 claims and flash accounting | Deposits, settlement, reallocation and rebalances each run inside one `unlock`. Every currency is net-settled once, and capital moves between curators as claims. | [`src/modules/VaultModule.sol:62`](src/modules/VaultModule.sol#L62), [`src/modules/EpochModule.sol:82`](src/modules/EpochModule.sol#L82) |
+| Salted positions | `salt = sleeveId`, so the PoolManager attributes fees to each curator exactly, even on identical ranges | [`src/libraries/SleeveLogic.sol:30-65`](src/libraries/SleeveLogic.sol#L30-L65) |
+| Dynamic LP fee | Curators vote, and at settlement the fee moves to the weight-weighted median | [`src/modules/EpochModule.sol:59`](src/modules/EpochModule.sol#L59) |
+| `beforeSwap` / `afterSwap` | A per-block price tape (TWAP and realised volatility, which strategies read), epoch nudges and an out-of-range sentinel | [`src/DarwinHook.sol:117-141`](src/DarwinHook.sol#L117-L141) |
+| Vault shares as ERC-6909 | Share id `uint256(poolId)`, with a virtual offset against inflation attacks | `src/modules/VaultModule.sol`, `src/libraries/ShareMath.sol` |
+
+## Evidence
+
+**Tests**, counted as test functions per suite:
+
+| Suite | Tests | What it proves |
+|---|---|---|
+| Unit | 214 | Every library and module: share math, guardrails, the Hedge allocator, fees, probation, the tape, the oracle adapter, the Reactive contracts |
+| Integration | 152 | The real hook on a real PoolManager: deposits, withdrawals, epochs end to end, probation and promotion, fees and clawback, the Reactive receiver |
+| Invariant | 13 invariants + the tiny-withdrawal fuzz | Claim solvency, position mirror, share conservation, weights, no free lunch, withdraw fairness, rebalance loss, exclusivity, epoch order, probation dust, registry, custody, and that flows never move a score. CI runs 512 × 100. |
+| Fork | 9 | Against the live Unichain Sepolia deployment and the live Chainlink feeds |
+| Gas | 3 | Swap overhead, and a full pool's epoch inside one 3M-gas Reactive callback |
+| Replay | 5 | 30 days of real ETH prices through the real hook ([below](#research-a-30-day-replay-on-real-prices)) |
+| Agents (TypeScript) | 51 | EIP-712 signing, the range policy, flow-bot pricing |
+| Frontend (TypeScript) | 18 | Math mirrors, event derivation, error decoding. There is also a Playwright sweep of every screen and a wallet E2E against the hosted app. |
+
+There are 39 fuzz tests. They include the Bunni-class case in `test/invariant/TinyWithdraw.t.sol`: 10,000 dust
+withdrawals and deposits against live positions with accrued fees.
+
+**Coverage** of `src/` (all 29 files, including the via-IR hook): **97.5% lines, 96.5% statements, 89.2% branches,
+100% functions.**
+
+**Gas:**
+
+- Swap overhead against a hookless pool with identical liquidity: +16.9k gas (same block), +25.2k (new block).
+- A full pool's epoch (settle and reallocate) fits one 3M-gas Reactive callback: 2.44M measured (`test/gas/EpochGas.t.sol`).
+
+**Size:** DarwinHook is 19,344 bytes, under the 24,576-byte limit. The cold path lives in `DarwinExtension`, which the
+hook's `fallback` reaches by `DELEGATECALL`.
+
+## Research: a 30-day replay on real prices
+
+We replayed 30 days of real 5-minute ETH/USD prices through the actual hook and PoolManager. The settings were frozen
+before the unseen windows were run. The full method, tables and data are in [test/sim/RESULTS.md](test/sim/RESULTS.md),
+and the web app's [research page](https://darwin-hook.vercel.app/research) shows the same results.
+
+- **Scores are accurate.** Summed epoch scores track the vault's true markout within 25 bps on the training runs
+  (+458 against +483 bps).
+- **Capital leaves a losing curator.** On unseen data, a curator built to lose ends with 2.2% of capital, against 20.2%
+  under the earlier settings.
+- **It does not beat an equal split on depositor returns.** Equal weights did better in all four holdout runs, and
+  RESULTS.md explains why: concentrating capital in the best curator dilutes that curator's fees. Darwin makes no
+  return claims.
+
+## Repository map
+
+```
+src/
+  DarwinHook.sol            the hook: callbacks, deposit, withdraw, rebalance, settle, reallocate, tape views
+  DarwinExtension.sol       cold path by DELEGATECALL: config, registration, curator console, views
+  modules/                  DarwinState (all storage, events, errors), VaultModule, SleeveModule, EpochModule
+  libraries/                linked logic: Sleeve, Vault, Epoch, Probation, Fee, Tape, HedgeAllocator, Guardrails, ...
+  oracle/                   ChainlinkOracleAdapter
+  reactive/                 DarwinReactive (Lasna RSC), DarwinCallbackReceiver (Unichain)
+  strategies/               PassiveFullRange, VolBand, MomentumSkew, MeanRevert, SignedRangeStrategy (EIP-712)
+  periphery/                DarwinLens (typed views)
+test/                       unit, integration, invariant, fork, gas, sim (replay + RESULTS.md)
+script/                     DeployDarwin, DeployReceiver, DeployReactive, check-layout.sh
+agents/                     flow bot (testnet trading flow) and the EIP-712 curator agent
+frontend/                   Next.js app: landing, research, overview, leaderboard, curator pages, epochs, vault, curate
+deployments/1301.json       every deployed address
 ```
 
-Coverage of `src/` (all 29 files, including the via-IR hook and libraries): **97.5% lines, 96.5% statements, 89.2%
-branches, 100% functions.** Gas-budget tests are left out of the coverage run because instrumentation inflates gas; they
-run in the normal suite.
+## Build, test and run
+
+**Contracts** (Foundry, solc 0.8.30, Cancun):
 
 ```bash
+git clone --recursive https://github.com/Manuel-dev01/darwin && cd darwin
+forge build --sizes
+forge test                                        # unit, integration, invariants
+forge test --match-path "test/invariant/*"        # invariants only
+forge test --match-path "test/fork/*" --fork-url https://sepolia.unichain.org
+REPLAY=true FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol -vv
 forge coverage --ir-minimum --report summary --no-match-path "test/{fork,sim}/*" \
   --no-match-contract Invariant --no-match-test "gas|fullPoolEpochFitsCallbackGas"
 ```
 
-## Frontend
+Gas-budget tests are left out of the coverage run because instrumentation inflates gas; they run in the normal suite.
 
-**Live: https://darwin-hook.vercel.app**
-
-`frontend/` is the web app: landing page, research page with the 30-day replay, and the app (overview, leaderboard,
-curator pages, epoch feed, vault, curator onboarding), all reading the live deployment. Every wallet flow is tested end to end against the
-hosted app ([frontend/e2e](frontend/e2e/wallet-flows.mjs)). See [frontend/README.md](frontend/README.md).
+**Frontend** ([frontend/README.md](frontend/README.md)):
 
 ```bash
 pnpm --dir frontend install
-pnpm --dir frontend dev
+pnpm --dir frontend dev          # http://localhost:3000
+pnpm --dir frontend test
 ```
+
+**Agents** ([agents/README.md](agents/README.md)):
+
+```bash
+pnpm --dir agents install
+pnpm --dir agents flow           # testnet trading flow: arbitrage to Chainlink plus noise
+pnpm --dir agents curator        # the EIP-712 curator agent for SignedRangeStrategy
+```
+
+**Deploy** to testnet with `script/DeployDarwin.s.sol`, then `DeployReceiver` and `DeployReactive`. Each script's header
+lists the environment it reads.
+
+## Security model and known limits
+
+- **Withdrawals never depend on the oracle.** A stale or broken feed pauses deposits and settlement; exits stay open in
+  every phase.
+- **Curators cannot hurt depositors beyond the guardrails.** Strategies are called by `staticcall` with 100k gas. Every
+  proposed range is checked for alignment, width, offset from the oracle and value conservation. A failing strategy
+  earns a fault and is skipped, and three faults retire it.
+- **Manipulation resistance.** Scores and deposits use the oracle price, and deposits and settlement also require spot
+  and TWAP within 1% of it. Liquidity moves carry no swap legs to sandwich.
+- **Rounding.** Exact claim-unit ledgers, a virtual share offset, and every rounding step toward the vault.
+
+Known limits, also listed in [ARCHITECTURE.md](ARCHITECTURE.md):
+- A depositor can withdraw just before a settlement to avoid that epoch's fee dilution.
+- Inventory can drift toward one token in a trending market, because reallocation never swaps.
+- The contracts are unaudited and deployed only to testnet.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The system end to end: components, an epoch traced from swap to reallocation, accounting, probation, curator economics, the tape, safety rails, invariants, design decisions and a source map |
+| [test/sim/RESULTS.md](test/sim/RESULTS.md) | The replay's method, data and every result, including the ones that don't flatter Darwin |
+| [frontend/README.md](frontend/README.md) | The web app: routes, data sources, the browser sweep and the wallet E2E |
+| [agents/README.md](agents/README.md) | The flow bot and the EIP-712 curator agent |
 
 ## Stack
 
-| Layer | Choice |
-|---|---|
-| Compiler | Foundry, solc 0.8.30, EVM Cancun |
-| Scaffold | [uniswapfoundation/v4-template](https://github.com/uniswapfoundation/v4-template) |
-| Hook base | OpenZeppelin [uniswap-hooks](https://github.com/OpenZeppelin/uniswap-hooks) (`BaseHook`, `CurrencySettler`) |
-| Libraries | Solady, Reactive-Network `reactive-lib` |
-| Price feed interface | Vendored Chainlink `AggregatorV3Interface` |
+Foundry (solc 0.8.30, Cancun, via-IR for the hook) · [uniswapfoundation/v4-template](https://github.com/uniswapfoundation/v4-template)
+· OpenZeppelin [uniswap-hooks](https://github.com/OpenZeppelin/uniswap-hooks) (`BaseHook`, `CurrencySettler`) · Solady ·
+Reactive Network `reactive-lib` · Chainlink `AggregatorV3Interface` · Next.js, viem, three.js.
 
-## License
-
-MIT
+Built for the UHI11 Hookathon (Atrium Academy × Uniswap Foundation). MIT licensed.
