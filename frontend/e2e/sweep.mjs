@@ -162,7 +162,9 @@ async function sweep(vp, withWallet) {
         await page.waitForTimeout(2500);
       }
     }
-    if (errs.length) add(where, "console", [...new Set(errs)].slice(0, 6).join(" | "));
+    // the unknown-route probe is supposed to 404
+    const real = errs.filter((e) => !(route === "/does-not-exist" && /status of 404/.test(e)));
+    if (real.length) add(where, "console", [...new Set(real)].slice(0, 6).join(" | "));
     await page.close();
   }
 

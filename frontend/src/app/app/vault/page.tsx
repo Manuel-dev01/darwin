@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { formatUnits, parseUnits, type Abi, type Address } from "viem";
@@ -141,9 +141,11 @@ function Deposit({ p }: { p: Snapshot }) {
   const dep = useTx();
   const [quoteErr, setQuoteErr] = useState<string>();
   const [quoting, setQuoting] = useState(false);
+  const cleared = useRef(false); // the app's own reset after a deposit is not a user edit
   const a0 = parse(a0s, 18), a1 = parse(a1s, 6);
   // editing the amounts starts a fresh deposit: clear the previous run's notes and errors
   useEffect(() => {
+    if (cleared.current) return void (cleared.current = false);
     setQuoteErr(undefined);
     if (dep.status === "success" || dep.status === "reverted") dep.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -180,6 +182,7 @@ function Deposit({ p }: { p: Snapshot }) {
     if (r) {
       ap0.reset();
       ap1.reset();
+      cleared.current = true;
       setA0("");
       setA1("");
     }

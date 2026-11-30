@@ -6,6 +6,7 @@
 //
 //   E2E_PRIVATE_KEY=0x… [BASE_URL=https://…] [CHROME=…] node e2e/wallet-flows.mjs
 //   FROM_STEP=6 SLEEVE_ID=5 …  resumes at the curator console for a sleeve this key already registered
+//   VAULT_ONLY=1 …              connect, mint, deposit and withdraw only (no new curator registration)
 //
 // The key needs a little Unichain Sepolia ETH for gas. Screenshots of every step land in e2e/out/.
 import { spawn } from "node:child_process";
@@ -39,8 +40,9 @@ const MEAN_REVERT = "0x0ad6"; // prefix of the reference strategy offered as a q
 
 const chain = defineChain({ id: 1301, name: "Unichain Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [RPC] } } });
 const account = privateKeyToAccount(KEY);
-const pub = createPublicClient({ chain, transport: http(RPC) });
-const wallet = createWalletClient({ chain, account, transport: http(RPC) });
+const transport = http(RPC, { retryCount: 8, retryDelay: 1500 });
+const pub = createPublicClient({ chain, transport });
+const wallet = createWalletClient({ chain, account, transport });
 const abi = parseAbi([
   "function balanceOf(address) view returns (uint256)",
   "function balanceOf(address owner, uint256 id) view returns (uint256)",
@@ -295,6 +297,7 @@ try {
   check(gotW === wd.args.amount0 && gotU === wd.args.amount1 && gotW > 0n && gotU > 0n, "paid out in kind", `${formatUnits(gotW, 18)} dWETH + ${formatUnits(gotU, 6)} dUSDC`);
   await shot("withdrawn");
 
+  if (process.env.VAULT_ONLY) throw Object.assign(new Error("vault-only"), { done: true });
   console.log("5. Register as a curator");
   await go("/app/curate");
   await waitText("register form", "Strategy contract address");
@@ -336,8 +339,11 @@ try {
   pass("leaderboard lists the new probation sleeve", `Mean Revert #${id}`);
   await shot("leaderboard");
 } catch (e) {
-  console.log(`\nFAILED: ${e.message}`);
-  process.exitCode = 1;
+  if (e.done) console.log("VAULT_ONLY: stopped after the vault flows");
+  else {
+    console.log(`\nFAILED: ${e.message}`);
+    process.exitCode = 1;
+  }
 } finally {
   if (pageErrors.length) console.log(`page errors:\n  ${pageErrors.join("\n  ")}`);
   const gas = gas0 - (await pub.getBalance({ address: account.address }));
