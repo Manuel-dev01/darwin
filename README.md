@@ -123,13 +123,16 @@ The live pool's curators are:
 - VolBand, whose range width follows realised volatility;
 - Momentum Skew;
 - Mean Revert;
-- Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, which entered on probation.
+- Signed Range Agent, an off-chain agent that signs its ranges with EIP-712. It entered on probation, paper-traded for
+  6 epochs, beat the benchmark after the 20% haircut, and was **promoted to live capital by the Reactive-run settlement
+  of epoch 8** ([`0x9783149a…ad91`](https://sepolia.uniscan.xyz/tx/0x9783149a33960c12d310a5f63b18e9b0bdba321d8e7f3d816b3d874097c0ad91),
+  `SleevePromoted`, zero ERC-20 transfers).
 
 The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our flow
 bot, because testnet pools have none.
 
-**Every epoch of this deployment so far was settled by Reactive, two blocks after its trigger, with zero ERC-20
-transfers.** Each settlement is three callbacks: settle, then two reallocation batches.
+**Every epoch of this deployment so far (nine by 2026-11-30) was settled by Reactive, with zero ERC-20 transfers.**
+Each settlement is three callbacks: settle, then two reallocation batches. The first four:
 
 | Epoch | Trigger: a swap emits `EpochDue` | Settle callback | Reallocation callbacks | Gas, all callbacks |
 |---|---|---|---|---|
