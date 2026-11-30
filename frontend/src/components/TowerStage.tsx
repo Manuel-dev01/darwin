@@ -154,9 +154,11 @@ function mount(
     const C = (v: string, fb: string) => new T.Color(cs.getPropertyValue(v).trim() || fb);
     const ink = C("--color-text", "#201e1d");
     const red = C("--color-accent", "#ec3013");
-    const n7 = C("--color-neutral-700", "#605d5d");
-    const n4 = C("--color-neutral-400", "#bab6b6");
-    const n3 = C("--color-neutral-300", "#d6d1d0");
+    // the scene keeps the light greys in both themes (as in the design): light gridlines on dark, and the
+    // dark / light grey towers stay distinguishable from ink
+    const n7 = new T.Color("#605d5d");
+    const n4 = new T.Color("#bab6b6");
+    const n3 = new T.Color("#d6d1d0");
     [ink, n7, n4, red, ink].forEach((c, i) => {
       towers[i].mesh.material.color = c;
       (towers[i].edge.material as THREE.LineBasicMaterial).color = i === 0 ? n4 : ink;

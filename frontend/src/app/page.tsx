@@ -124,19 +124,6 @@ export default function Landing() {
       <div ref={wrap} style={{ position: "relative" }}>
         <div className="stage-wrap">
           <TowerStage wrap={wrap} live={towers} onChapter={setCh} />
-          <div className="stage-progress">
-            <div className="between xs" style={{ letterSpacing: ".08em", textTransform: "uppercase" }}>
-              <span>
-                <strong>{String(ch + 1).padStart(2, "0")}</strong> / {String(CHAPTERS).padStart(2, "0")} · {NAMES[ch]}
-              </span>
-              <span className="mute">{HINTS[ch]}</span>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: `repeat(${CHAPTERS},1fr)`, gap: 3 }}>
-              {NAMES.map((n, i) => (
-                <div key={n} style={{ height: 3, background: i <= ch ? "var(--color-text)" : "var(--color-neutral-300)" }} />
-              ))}
-            </div>
-          </div>
         </div>
 
         <section id="ch-0" className="chapter hero-ch">
@@ -232,6 +219,20 @@ export default function Landing() {
             </div>
           </div>
         </section>
+        {/* above the scrolling cards (z-index 2), pinned to the bottom of the viewport while the chapters scroll */}
+        <div className="stage-progress" aria-hidden="true">
+          <div className="between xs" style={{ letterSpacing: ".08em", textTransform: "uppercase" }}>
+            <span>
+              <strong>{String(ch + 1).padStart(2, "0")}</strong> / {String(CHAPTERS).padStart(2, "0")} · {NAMES[ch]}
+            </span>
+            <span className="mute">{HINTS[ch]}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(${CHAPTERS},1fr)`, gap: 3 }}>
+            {NAMES.map((n, i) => (
+              <div key={n} style={{ height: 3, background: i <= ch ? "var(--color-text)" : "var(--color-neutral-300)" }} />
+            ))}
+          </div>
+        </div>
       </div>
 
       <section className="rule" style={{ position: "relative", zIndex: 1, background: "var(--color-bg)" }}>
