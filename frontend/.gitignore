@@ -4,3 +4,6 @@ node_modules/
 .env*.local
 .env
 .vercel
+
+# e2e screenshots and report
+e2e/out/

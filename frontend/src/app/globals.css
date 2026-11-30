@@ -190,3 +190,37 @@ button.th[aria-sort="descending"] { color: var(--color-text); }
   .topbar, .banner-in { padding-left: 16px; padding-right: 16px; }
   .huge { font-size: 44px; }
 }
+
+/* Landing: sticky 3D stage behind scroll chapters */
+.land-nav { padding: 16px 24px; gap: 24px; position: relative; z-index: 2; }
+.stage-wrap { position: sticky; top: 0; height: 100vh; height: 100svh; margin-bottom: -100vh; margin-bottom: -100svh; overflow: hidden; pointer-events: none; z-index: 0; }
+.stage { position: absolute; inset: 0; }
+.stage-label { position: absolute; left: 0; top: 0; font: 600 11px var(--font-body); letter-spacing: .04em; padding: 3px 7px; background: var(--color-bg); color: var(--color-text); border: 1px solid var(--color-text); white-space: nowrap; will-change: transform; }
+.stage-progress { position: absolute; left: 24px; right: 24px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; }
+.chapter { min-height: 100vh; min-height: 100svh; position: relative; z-index: 1; display: flex; align-items: center; }
+.chapter-in { padding-top: 40px; padding-bottom: 120px; }
+.card-ch { background: var(--color-bg); border-top: 4px solid var(--color-text); padding: 20px 22px 24px; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 16px rgba(0,0,0,.06); }
+.hero-h { margin: 0; max-width: 12ch; font-size: clamp(44px, min(5.4vw, 9.5vh), 88px); line-height: .95; letter-spacing: -.035em; }
+.hero-btn { min-width: 200px; padding: 14px 18px; font-size: 15px; }
+.proof3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 2px solid var(--color-divider); border-bottom: 2px solid var(--color-divider); }
+.proof3 > div { padding: 12px 10px; border-right: 1px solid var(--dw-line); display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.proof3 > div:first-child { padding-left: 0; }
+.proof3 > div:last-child { padding-right: 0; border-right: 0; }
+.proof3 .big { font: 800 28px/1.1 var(--font-heading); letter-spacing: -.02em; }
+.role-row { display: grid; grid-template-columns: minmax(120px, 220px) minmax(0, 1fr) auto; gap: 24px; align-items: baseline; padding: 28px 0; border-bottom: 2px solid var(--color-divider); }
+.role-row:hover { color: var(--color-accent) !important; }
+@media (max-width: 640px) {
+  .land-nav { padding: 12px 16px; gap: 12px 16px; }
+  .stage-progress { left: 16px; right: 16px; }
+  .hero-h { font-size: 38px; }
+  .hero-ch { align-items: flex-start; }
+  .hero-ch .chapter-in { padding-top: 28px; gap: 16px !important; }
+  .hero-ch p { font-size: 16px !important; }
+  .hero-btn { min-width: 0; padding: 12px 14px; }
+  .card-ch h2 { font-size: 28px !important; }
+  .proof3 { grid-template-columns: 1fr; }
+  .proof3 > div { padding: 10px 0; border-right: 0; border-bottom: 1px solid var(--dw-line); }
+  .proof3 > div:last-child { border-bottom: 0; }
+  .role-row { grid-template-columns: 1fr auto; gap: 6px 16px; padding: 20px 0; }
+  .role-row h6 { grid-column: 1 / -1; }
+}

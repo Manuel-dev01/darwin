@@ -6,6 +6,8 @@ import { clock, short } from "@/lib/format";
 
 export function StatusTag({ s, rank }: { s: SleeveView; rank?: number }) {
   if (s.isPassive) return <span className="tag tag-bench">BENCHMARK</span>;
+  const exiting = s.raw.exiting && (s.status === "Live" || s.status === "Probation");
+  if (exiting) return <span className="tag tag-accent" title="The curator asked to exit; the sleeve retires at the next settlement">{s.status === "Live" ? "LIVE" : "PROBATION"} · EXITING</span>;
   if (s.status === "Live") return <span className="tag tag-live">LIVE{rank ? ` · RANK ${rank}` : ""}</span>;
   if (s.status === "Probation") return <span className="tag tag-probation">PROBATION</span>;
   return <span className="tag tag-retired">RETIRED</span>;

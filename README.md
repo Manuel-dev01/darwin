@@ -75,9 +75,11 @@ forge coverage --ir-minimum --report summary --no-match-path "test/{fork,sim}/*"
 
 ## Frontend
 
-`frontend/` is the web app: landing page with the 30-day replay, research page, and the app (overview, leaderboard,
-curator pages, epoch feed, vault, curator onboarding), all reading the live deployment. See
-[frontend/README.md](frontend/README.md).
+**Live: https://darwin-hook.vercel.app**
+
+`frontend/` is the web app: landing page, research page with the 30-day replay, and the app (overview, leaderboard,
+curator pages, epoch feed, vault, curator onboarding), all reading the live deployment. Every wallet flow is tested end to end against the
+hosted app ([frontend/e2e](frontend/e2e/wallet-flows.mjs)). See [frontend/README.md](frontend/README.md).
 
 ```bash
 pnpm --dir frontend install

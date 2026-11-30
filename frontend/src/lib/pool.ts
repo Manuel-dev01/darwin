@@ -102,11 +102,19 @@ export async function fetchSnapshot(): Promise<Snapshot> {
 
   // the passive expert is the lowest-id live sleeve (id 0 on this deployment)
   const passiveId = sleeves.findIndex((s) => s.status === 2);
+  // a later sleeve that reuses a reference strategy is named by its id, so two curators never share a name
+  const seen = new Set<string>();
+  const named = (strategy: string, id: number) => {
+    const base = strategyInfo(strategy, id);
+    const k = strategy.toLowerCase();
+    if (!seen.has(k)) return seen.add(k), base;
+    return { ...base, name: `${base.name} #${id}`, short: `${base.short} #${id}` };
+  };
   const views: SleeveView[] = sleeves.map((raw, id) => ({
     id,
     raw,
     probe: probes[id],
-    info: strategyInfo(raw.strategy, id),
+    info: named(raw.strategy, id),
     status: STATUS[raw.status] ?? "None",
     isPassive: id === passiveId,
     weight: Number(raw.weightWad) / 1e18,

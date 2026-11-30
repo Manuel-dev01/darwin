@@ -1,48 +1,119 @@
 "use client";
 import Link from "next/link";
-import { useMemo } from "react";
-import { ReplayScroll } from "@/components/ReplayScroll";
+import { useMemo, useRef, useState } from "react";
 import { Footer, TestnetBar } from "@/components/AppShell";
+import { CHAPTERS, TOWERS, TowerStage, type LiveTower } from "@/components/TowerStage";
 import { epochStatus } from "@/components/ui";
 import { useNow, useTheme } from "@/components/hooks";
-import { usePool } from "@/lib/pool";
+import { usePool, type Snapshot } from "@/lib/pool";
 import { settlements, useEvents } from "@/lib/events";
 import { D, addrUrl, lasnaAddrUrl, txUrl } from "@/lib/deployment";
-import { short } from "@/lib/format";
+import { pct, short } from "@/lib/format";
 
-const STEPS = [
-  ["01 · Compete", "Curators each run a hook-owned liquidity sleeve inside one Uniswap v4 pool. Same pool, same swaps, same tape."],
-  ["02 · Score", "Every 30-minute epoch, each sleeve is marked to Chainlink and scored against holding its own starting tokens."],
-  ["03 · Allocate", "A no-regret allocator moves depositor capital toward sleeves that beat holding, as ERC-6909 claims: no token transfers."],
-  ["04 · Automate", "A Reactive Network contract settles each epoch on its own. Withdrawals never need the oracle."],
+const NAMES = ["Hero", "The problem", "Sleeves", "Scoring", "Capital follows skill", "Probation", "Proof"];
+const HINTS = [
+  "move your mouse · scroll",
+  "separate pools, separate baselines",
+  "one pool · one tape",
+  "red plane = holding",
+  "claims, not transfers",
+  "dashed = paper-trading",
+  "front view = live leaderboard",
 ];
+
+const CH = [
+  {
+    id: "ch-1",
+    n: "—",
+    t: "Curation runs on screenshots.",
+    b: "Today every curator trades in a different pool, over a different window, against a different baseline. Their track records can’t be compared, and nothing takes capital away when they lose it.",
+    k: "Four curators, four towers, no common ground.",
+  },
+  {
+    id: "ch-2",
+    n: "01",
+    t: "Sleeves on the same tape",
+    b: "Darwin puts every curator inside one Uniswap v4 pool. Each runs a sleeve of the depositors’ capital, and every sleeve trades against the same swaps.",
+    k: "The red line is the tape: one price path for everyone.",
+  },
+  {
+    id: "ch-3",
+    n: "02",
+    t: "Scored against holding",
+    b: "Every epoch, each sleeve is marked to a Chainlink price and compared with simply holding its starting tokens. Above the plane is alpha; below it is a loss.",
+    k: "30-minute epochs on testnet. Settlement triggered by Reactive Network.",
+  },
+  {
+    id: "ch-4",
+    n: "03",
+    t: "Capital follows skill",
+    b: "The allocator moves weight toward curators that beat holding and away from those that lose money. A passive full-range benchmark always keeps a share, and a small floor lets any sleeve earn its way back.",
+    k: "Capital moves as internal ERC-6909 claims: zero token transfers.",
+  },
+  {
+    id: "ch-5",
+    n: "04",
+    t: "Probation for newcomers",
+    b: "Signed Range Agent, an off-chain agent that signs its ranges with EIP-712, paper-trades on a dust position. It has to beat the passive benchmark over 6 epochs, after a 20% haircut, before it gets real capital.",
+    k: "Fees only on excess return, vested over 24 epochs, clawed back on later losses.",
+  },
+];
+
+const ROLES = [
+  ["Depositors", "Deposit dWETH and dUSDC in any mix, see who manages it, withdraw in kind any time.", "/app/vault"],
+  ["Curators", "Register a strategy, stake, pass probation, compete for capital.", "/app/curate"],
+  ["Research", "30-day replay on real ETH prices: accurate scoring, and no return claims.", "/research"],
+] as const;
+
+/** Final chapter: towers rearranged into the live ranking, height from the live weight. */
+function liveTowers(p: Snapshot | undefined): (LiveTower | null)[] | null {
+  if (!p) return null;
+  const slot = (name: string) => p.sleeves.find((s) => s.info.name === name && (s.status === "Live" || s.status === "Probation"));
+  const found = TOWERS.map(slot);
+  if (!found.some(Boolean)) return null;
+  const live = found
+    .map((s, j) => ({ s, j }))
+    .filter((e) => e.s?.status === "Live")
+    .sort((a, b) => b.s!.weight - a.s!.weight);
+  const xs = [-3, -1.5, 0, 1.5, 3];
+  const out: (LiveTower | null)[] = TOWERS.map(() => null);
+  live.forEach(({ s, j }, rank) => {
+    out[j] = { label: `${s!.info.name} · ${pct(s!.weight, 1)}`, height: Math.min(6.5, 0.8 + s!.weight * 12), x: xs[rank] };
+  });
+  const prob = found[4];
+  if (prob?.status === "Probation") out[4] = { label: `${prob.info.name} · probation`, height: 1.2, x: xs[Math.min(4, live.length)] };
+  return out;
+}
 
 export default function Landing() {
   const { data: p } = usePool();
   const ev = useEvents();
   const now = useNow();
   const { theme, cycle } = useTheme();
+  const wrap = useRef<HTMLDivElement>(null);
+  const [ch, setCh] = useState(0);
+
   const list = useMemo(() => settlements(ev.data, (id) => p?.sleeves[id]?.info.name ?? `#${id}`), [ev.data, p]);
   const last = list[list.length - 1];
   const st = p ? epochStatus(p, now) : null;
-  const live = p?.sleeves.filter((s) => s.status === "Live" && !s.isPassive).length;
-  const prob = p?.sleeves.filter((s) => s.status === "Probation").length;
-  const reactiveCount = list.filter((s) => s.allReactive).length;
+  const live = p?.sleeves.filter((s) => s.status === "Live" && !s.isPassive).length ?? 0;
+  const prob = p?.sleeves.filter((s) => s.status === "Probation").length ?? 0;
+  const towers = useMemo(() => liveTowers(p), [p]);
 
   return (
     <div style={{ background: "var(--color-bg)" }}>
       <TestnetBar />
-      <nav className="wrap row wrapflex" style={{ padding: "16px 24px", gap: 24 }}>
+      <nav className="wrap row wrapflex land-nav">
         <Link href="/" className="brand">
           <span className="brand-mark" />
           Darwin
         </Link>
         <span style={{ flex: 1 }} />
-        <a href="#how" className="small plain">How it works</a>
-        <a href="#replay" className="small plain">Replay</a>
-        <a href="#proof" className="small plain">Proof</a>
+        <a href="#ch-1" className="small plain hide-sm">The problem</a>
+        <a href="#ch-2" className="small plain hide-sm">How it works</a>
+        <a href="#ch-6" className="small plain hide-sm">Proof</a>
         <Link href="/research" className="small plain">Research</Link>
-        <button className="btn btn-secondary" onClick={cycle} aria-label="Change theme">
+        <button className="btn btn-secondary hide-sm" onClick={cycle} aria-label="Change theme">
           {theme === "system" ? "Theme: system" : theme === "dark" ? "Theme: dark" : "Theme: light"}
         </button>
         <Link className="btn btn-primary" href="/app">
@@ -50,85 +121,123 @@ export default function Landing() {
         </Link>
       </nav>
 
-      <header className="wrap stack" style={{ padding: "48px 24px 56px", gap: 22 }}>
-        <span className="xs mute" style={{ letterSpacing: ".1em", textTransform: "uppercase" }}>
-          Uniswap v4 hook · Unichain Sepolia · UHI11 Hookathon
-        </span>
-        <h1 style={{ maxWidth: "16ch", fontSize: "clamp(40px, 6.4vw, 96px)", lineHeight: 0.95, letterSpacing: "-.035em", textWrap: "balance" }}>
-          Curators compete on the same tape. The pool keeps score. <span className="accent">Capital follows proven skill.</span>
-        </h1>
-        <p className="mute" style={{ fontSize: 18, maxWidth: "60ch", lineHeight: 1.5 }}>
-          Liquidity managers usually report their own numbers. In Darwin they share one pool, the hook scores them against the same oracle on every epoch, and the scores decide who manages the capital.
-        </p>
-        <div className="row wrapflex" style={{ gap: 12 }}>
-          <Link className="btn btn-primary btn-left" href="/app" style={{ padding: "13px 16px" }}>
-            Launch app →
-          </Link>
-          <a className="btn btn-secondary btn-left" href="#replay" style={{ padding: "13px 16px" }}>
-            Watch 30 days replay ↓
-          </a>
-        </div>
-      </header>
-
-      <section id="how" className="rule">
-        <div className="wrap" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
-          {STEPS.map(([k, t], i) => (
-            <div key={k} className="stack" style={{ padding: "24px 20px 28px 0", gap: 8, borderRight: i < 3 ? "1px solid var(--dw-line)" : undefined, paddingLeft: i ? 20 : 0 }}>
-              <h6 className={i === 2 ? "accent" : undefined}>{k}</h6>
-              <p style={{ fontSize: 15 }}>{t}</p>
+      <div ref={wrap} style={{ position: "relative" }}>
+        <div className="stage-wrap">
+          <TowerStage wrap={wrap} live={towers} onChapter={setCh} />
+          <div className="stage-progress">
+            <div className="between xs" style={{ letterSpacing: ".08em", textTransform: "uppercase" }}>
+              <span>
+                <strong>{String(ch + 1).padStart(2, "0")}</strong> / {String(CHAPTERS).padStart(2, "0")} · {NAMES[ch]}
+              </span>
+              <span className="mute">{HINTS[ch]}</span>
             </div>
-          ))}
-        </div>
-      </section>
-
-      <ReplayScroll />
-
-      <section id="proof" className="rule rule-b">
-        <div className="wrap" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-          <div className="stack" style={{ padding: "22px 20px 22px 0", gap: 4, borderRight: "1px solid var(--dw-line)" }}>
-            <h6 className="mute">Live epoch</h6>
-            <span style={{ font: "800 40px/1 var(--font-heading)", letterSpacing: "-.03em" }}>{p ? `#${p.state.epochIndex}` : "—"}</span>
-            <div className="small mute">{st?.line ?? "reading Unichain Sepolia…"}</div>
-          </div>
-          <div className="stack" style={{ padding: "22px 20px", gap: 4, borderRight: "1px solid var(--dw-line)" }}>
-            <h6 className="mute">Curators</h6>
-            <span style={{ font: "800 40px/1 var(--font-heading)", letterSpacing: "-.03em" }}>{p ? (live ?? 0) + (prob ?? 0) : "—"}</span>
-            <div className="small mute">{p ? `${live} live · ${prob} on probation · + benchmark` : ""}</div>
-          </div>
-          <div className="stack" style={{ padding: "22px 20px", gap: 4, borderRight: "1px solid var(--dw-line)" }}>
-            <h6 className="mute">Last Reactive settle</h6>
-            <span style={{ font: "800 40px/1 var(--font-heading)", letterSpacing: "-.03em" }}>{last ? `#${last.epoch}` : "—"}</span>
-            <div className="small mute">
-              {last ? (
-                <>
-                  {last.allClaimsOnly ? "0 token transfers · claims only" : "settled"} ·{" "}
-                  <a href={txUrl(last.tx)} target="_blank" rel="noreferrer">
-                    tx ↗
-                  </a>
-                </>
-              ) : ev.isLoading ? "loading…" : ""}
+            <div style={{ display: "grid", gridTemplateColumns: `repeat(${CHAPTERS},1fr)`, gap: 3 }}>
+              {NAMES.map((n, i) => (
+                <div key={n} style={{ height: 3, background: i <= ch ? "var(--color-text)" : "var(--color-neutral-300)" }} />
+              ))}
             </div>
           </div>
-          <div className="stack small" style={{ padding: "22px 0 22px 20px", gap: 8, justifyContent: "center" }}>
-            <a href={`${addrUrl(D.hook)}#code`} target="_blank" rel="noreferrer">
-              Hook on Uniscan (verified) · {short(D.hook)} ↗
-            </a>
-            <a href={lasnaAddrUrl(D.rsc)} target="_blank" rel="noreferrer">
-              Reactive Lasna · {short(D.rsc)} ↗
-            </a>
-            <Link href="/app/epochs">All settlements{reactiveCount ? ` (${reactiveCount} by Reactive)` : ""} →</Link>
-          </div>
         </div>
-      </section>
 
-      <section>
+        <section id="ch-0" className="chapter hero-ch">
+          <div className="wrap stack chapter-in" style={{ gap: 24 }}>
+            <span className="xs mute" style={{ letterSpacing: ".1em", textTransform: "uppercase" }}>
+              Uniswap v4 hook · UHI11 Hookathon
+            </span>
+            <h1 className="hero-h">
+              Curators compete on the same tape. The pool keeps score. <span className="accent">Capital follows proven skill.</span>
+            </h1>
+            <p style={{ maxWidth: "44ch", fontSize: 18, lineHeight: 1.5, textWrap: "pretty" }}>
+              Each tower is a curator’s sleeve of depositor capital, all in one Uniswap pool. Scroll to watch an epoch play out.
+            </p>
+            <div className="row wrapflex" style={{ gap: 12 }}>
+              <Link className="btn btn-primary btn-left hero-btn" href="/app">
+                Launch app →
+              </Link>
+              <a className="btn btn-secondary btn-left hero-btn" href="#ch-6" style={{ background: "var(--color-bg)" }}>
+                Skip to proof ↓
+              </a>
+            </div>
+          </div>
+        </section>
+
+        {CH.map((c) => (
+          <section key={c.id} id={c.id} className="chapter">
+            <div className="wrap chapter-in">
+              <div className="card-ch stack" style={{ maxWidth: 460, gap: 12 }}>
+                <span style={{ font: "800 56px/1 var(--font-heading)", letterSpacing: "-.04em", color: "var(--color-accent)" }}>{c.n}</span>
+                <h2 style={{ fontSize: 36, lineHeight: 1.02, letterSpacing: "-.025em" }}>{c.t}</h2>
+                <p style={{ fontSize: 16, lineHeight: 1.55, textWrap: "pretty" }}>{c.b}</p>
+                <span className="small mute" style={{ borderTop: "1px solid var(--dw-line)", paddingTop: 10 }}>
+                  {c.k}
+                </span>
+              </div>
+            </div>
+          </section>
+        ))}
+
+        <section id="ch-6" className="chapter" style={{ alignItems: "flex-start" }}>
+          <div className="wrap chapter-in" style={{ paddingTop: 72 }}>
+            <div className="card-ch stack" style={{ maxWidth: 560, gap: 14 }}>
+              <h6 className="mute">Live on Unichain Sepolia</h6>
+              <h2 style={{ fontSize: 40, lineHeight: 1, letterSpacing: "-.03em" }}>The pool keeps score.</h2>
+              <div className="proof3">
+                <div>
+                  <h6 className="mute">Epoch</h6>
+                  <span className="big">{p ? `#${p.state.epochIndex}` : "—"}</span>
+                  <div className="xs mute">{st ? st.line : "reading Unichain Sepolia…"}</div>
+                </div>
+                <div>
+                  <h6 className="mute">Curators</h6>
+                  <span className="big">{p ? live + prob : "—"}</span>
+                  <div className="xs mute">{p ? `${live} live · ${prob} on probation · + benchmark` : ""}</div>
+                </div>
+                <div>
+                  <h6 className="mute">Last settle</h6>
+                  <span className="big">{last ? `#${last.epoch}` : "—"}</span>
+                  <div className="xs mute">
+                    {last ? (
+                      <>
+                        {last.allReactive ? "by Reactive · " : ""}
+                        {last.allClaimsOnly ? "0 token transfers · " : ""}
+                        <a href={txUrl(last.tx)} target="_blank" rel="noreferrer">
+                          tx ↗
+                        </a>
+                      </>
+                    ) : ev.isLoading ? (
+                      "loading…"
+                    ) : (
+                      ""
+                    )}
+                  </div>
+                </div>
+              </div>
+              {towers && (
+                <p className="small mute hide-sm">
+                  The towers behind this card are the live allocation, ranked left to right by weight.
+                </p>
+              )}
+              <div className="stack small" style={{ gap: 6 }}>
+                <a href={`${addrUrl(D.hook)}#code`} target="_blank" rel="noreferrer">
+                  Hook on Uniscan (verified) · {short(D.hook)} ↗
+                </a>
+                <a href={lasnaAddrUrl(D.rsc)} target="_blank" rel="noreferrer">
+                  Reactive Lasna RSC · {short(D.rsc)} ↗
+                </a>
+                <Link href="/app/epochs">Every settlement, with its callbacks →</Link>
+              </div>
+              <Link className="btn btn-primary btn-block" href="/app/leaderboard" style={{ padding: "14px 16px", fontSize: 15 }}>
+                Open the live leaderboard →
+              </Link>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section className="rule" style={{ position: "relative", zIndex: 1, background: "var(--color-bg)" }}>
         <div className="wrap">
-          {[
-            ["Depositors", "Deposit dWETH and dUSDC in any mix, see exactly who manages it, withdraw any time.", "/app/vault"],
-            ["Curators", "Register a strategy contract, stake shares, pass probation, compete for capital.", "/app/curate"],
-            ["Research", "Read the full replay: method, scoring accuracy, and where Darwin does not win.", "/research"],
-          ].map(([k, t, href]) => (
-            <Link key={k} href={href} className="plain" style={{ display: "grid", gridTemplateColumns: "minmax(120px, 220px) minmax(0, 1fr) auto", gap: 24, alignItems: "baseline", padding: "28px 0", borderBottom: "2px solid var(--color-divider)" }}>
+          {ROLES.map(([k, t, href]) => (
+            <Link key={k} href={href} className="plain role-row">
               <h6>{k}</h6>
               <span style={{ font: "800 clamp(20px, 2.6vw, 34px)/1.15 var(--font-heading)", letterSpacing: "-.02em" }}>{t}</span>
               <span style={{ font: "800 28px var(--font-heading)" }}>→</span>
@@ -137,7 +246,7 @@ export default function Landing() {
         </div>
       </section>
 
-      <section style={{ background: "var(--color-accent)", color: "#fff" }}>
+      <section style={{ position: "relative", zIndex: 1, background: "var(--color-accent)", color: "#fff" }}>
         <div className="wrap stack" style={{ padding: "72px 24px", gap: 24 }}>
           <h2 style={{ fontSize: "clamp(40px, 6vw, 80px)", lineHeight: 0.95, letterSpacing: "-.035em", maxWidth: "14ch" }}>Watch the next epoch settle.</h2>
           <Link className="btn" href="/app" style={{ alignSelf: "flex-start", background: "var(--color-bg)", color: "var(--color-text)", borderColor: "var(--color-bg)", minWidth: 220, justifyContent: "flex-start", padding: "14px 18px", fontSize: 15 }}>
@@ -145,7 +254,9 @@ export default function Landing() {
           </Link>
         </div>
       </section>
-      <Footer />
+      <div style={{ position: "relative", zIndex: 1, background: "var(--color-bg)" }}>
+        <Footer />
+      </div>
     </div>
   );
 }

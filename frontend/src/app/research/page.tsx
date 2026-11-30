@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import replay from "@/data/replay.json";
 import { Footer, TestnetBar } from "@/components/AppShell";
-import { REPLAY_NAMES } from "@/components/ReplayScroll";
+import { REPLAY_NAMES, ReplayScroll } from "@/components/ReplayScroll";
 
 const RESULTS = "https://github.com/Manuel-dev01/darwin/blob/main/test/sim/RESULTS.md";
 const FILLS = ["var(--color-neutral-400)", "var(--color-text)", "var(--color-neutral-700)", "var(--color-neutral-500)", "var(--color-accent)"];
@@ -107,6 +107,10 @@ export default function Research() {
             </p>
           </div>
         </section>
+
+        <div style={{ margin: "0 -24px" }}>
+          <ReplayScroll />
+        </div>
 
         <section className="stack" style={{ gap: 14 }}>
           <Head n={1} t="Capital share over time" sub="unseen window, Sep 20 – Oct 20 2026 · share of allocated capital by sleeve" />
