@@ -1,0 +1,33 @@
+{
+  "name": "darwin-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Darwin web app: leaderboard, epoch feed, vault, curator onboarding and the replay.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "abi": "node scripts/abi.mjs",
+    "replay": "node scripts/replay.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.100.11",
+    "next": "15.5.18",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "viem": "2.57.13"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.19",
+    "@types/react": "19.2.15",
+    "@types/react-dom": "19.2.3",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

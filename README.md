@@ -73,6 +73,17 @@ forge coverage --ir-minimum --report summary --no-match-path "test/{fork,sim}/*"
   --no-match-contract Invariant --no-match-test "gas|fullPoolEpochFitsCallbackGas"
 ```
 
+## Frontend
+
+`frontend/` is the web app: landing page with the 30-day replay, research page, and the app (overview, leaderboard,
+curator pages, epoch feed, vault, curator onboarding), all reading the live deployment. See
+[frontend/README.md](frontend/README.md).
+
+```bash
+pnpm --dir frontend install
+pnpm --dir frontend dev
+```
+
 ## Stack
 
 | Layer | Choice |

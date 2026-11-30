@@ -135,6 +135,7 @@ contract ReplayTest is BaseTest {
     int256[] internal sAlphaBest;
     int256[] internal sAlphaEqual;
     uint256[][5] internal sW;
+    int256[][5] internal sA; // per-sleeve cumulative excess return
 
     /*//////////////////////////////////////////////////////////////
                                   PATHS
@@ -430,6 +431,7 @@ contract ReplayTest is BaseTest {
         sAlphaBest.push(best);
         for (uint8 i; i < 5; ++i) {
             sW[i].push(i < p.sleeves ? uint256(lens.sleeve(pid, i).weightWad) : 0);
+            sA[i].push(alphaS[i]);
         }
     }
 
@@ -585,10 +587,13 @@ contract ReplayTest is BaseTest {
     }
 
     /// A curator that bleeds on every move: the allocator must take its capital away.
+    /// RECORD=true writes the run's per-epoch series to out/replay_bleeder.json (used by the frontend).
     function test_bleederIsStarved() public {
         _loadCsv(0, vm.envOr("STEPS", uint256(8640)));
-        Result memory r = _run(_params(5), false);
+        bool rec = vm.envOr("RECORD", false);
+        Result memory r = _run(_params(5), rec);
         _print("With a tight bleeder (sleeve 4)", r);
+        if (rec) _writeSleeves("bleeder", r);
         assertLt(r.alphas[4], r.alphaEqual, "the bleeder did not bleed: the scenario proves nothing");
         assertLt(r.weights[4], 0.1e18, "the bleeder kept its capital");
     }
@@ -614,6 +619,26 @@ contract ReplayTest is BaseTest {
         _print("Outage", r);
         assertGt(r.lateSettles, 0, "the outage never blocked a settlement");
         assertGt(r.epochs, 60, "the engine did not recover"); // 72 hours minus the outage and retries
+    }
+
+    function _writeSleeves(string memory name, Result memory r) internal {
+        string memory j = "sleeves";
+        vm.serializeString(j, "scenario", name);
+        vm.serializeString(j, "csv", vm.envOr("CSV", string("test/sim/data/ethusd_5m.csv")));
+        vm.serializeUint(j, "noiseBps", vm.envOr("NOISE_BPS", uint256(5000)));
+        vm.serializeUint(j, "etaWad", p.etaWad);
+        vm.serializeUint(j, "rhoBps", p.rhoBps);
+        vm.serializeUint(j, "floorBps", vm.envOr("FLOOR", uint256(50)));
+        vm.serializeUint(j, "t", sT);
+        vm.serializeUint(j, "priceE8", sPx);
+        vm.serializeUint(j, "darwin", sDarwin);
+        vm.serializeUint(j, "hodl", sHodl);
+        string[5] memory names = ["passive", "volBand", "momentum", "meanRevert", "bleeder"];
+        for (uint256 i; i < 5; ++i) {
+            vm.serializeUint(j, string.concat("w_", names[i]), sW[i]);
+            vm.serializeInt(j, string.concat("a_", names[i]), sA[i]);
+        }
+        vm.writeJson(vm.serializeUint(j, "epochs", r.epochs), string.concat("out/replay_", name, ".json"));
     }
 
     function _write(string memory name, Result memory d, Result memory e, Result memory pa) internal {
