@@ -16,6 +16,7 @@ claims, without a single token transfer, and Reactive Network runs the epochs wi
 
 - [The problem](#the-problem)
 - [How Darwin works](#how-darwin-works)
+- [Who it is for](#who-it-is-for)
 - [Try it in five minutes](#try-it-in-five-minutes)
 - [Live deployment](#live-deployment)
 - [Partner integrations](#partner-integrations)
@@ -72,6 +73,17 @@ flowchart LR
 
 The full design, with an epoch traced end to end, the accounting model, probation and every safety rail, is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Who it is for
+
+| | Today | With Darwin |
+|---|---|---|
+| **Depositors** | Pick one manager on their own reported numbers, and move the money by hand when they disappoint. | One deposit spreads across every curator in the pool, and capital moves to the ones that measurably beat holding, every epoch, by itself. Fees are paid only on value above holding and a high-water mark, and are clawed back by later losses. Withdrawals never depend on the oracle. |
+| **Curators** | Need a whitelist, a brand or a track record nobody can verify to manage outside capital. | Anyone can register a strategy contract or an off-chain agent that signs its ranges. The pool keeps a record nobody can fake, scored at the oracle on the same tape as everyone else. Probation costs depositors nothing: a newcomer trades on paper until it has earned real capital. |
+| **Uniswap v4** | Liquidity managers fragment liquidity across their own pools and vaults, each with its own accounting. | Many managers share one hook-exclusive pool, so liquidity stays concentrated and depth is shared. Capital moves between them as ERC-6909 claims, which is cheaper than any ERC-20 settlement (below). The scoring rule, value against holding at the oracle, is a standard any v4 liquidity manager can be measured by. |
+
+What it is not, yet: a proven way to beat an equal split for depositors (our replay says so, see [Research](#research-a-30-day-replay-on-real-prices)),
+audited, or on mainnet.
 
 ## Try it in five minutes
 
@@ -169,7 +181,7 @@ Every integration below is a real code path with tests and testnet transactions.
 | Feature | How Darwin uses it | Where |
 |---|---|---|
 | Hook-exclusive pool | `beforeAddLiquidity` always reverts. The hook's own adds skip it, so every position belongs to a sleeve. | [`src/DarwinHook.sol:106`](src/DarwinHook.sol#L106) |
-| ERC-6909 claims and flash accounting | Deposits, settlement, reallocation and rebalances each run inside one `unlock`. Every currency is net-settled once, and capital moves between curators as claims. | [`src/modules/VaultModule.sol:62`](src/modules/VaultModule.sol#L62), [`src/modules/EpochModule.sol:82`](src/modules/EpochModule.sol#L82) |
+| ERC-6909 claims and flash accounting | Deposits, settlement, reallocation and rebalances each run inside one `unlock`. Every currency is net-settled once, and capital moves between curators as claims: 14–33% cheaper than ERC-20 settlement ([Evidence](#evidence)). | [`src/modules/VaultModule.sol:62`](src/modules/VaultModule.sol#L62), [`src/modules/EpochModule.sol:82`](src/modules/EpochModule.sol#L82) |
 | Salted positions | `salt = sleeveId`, so the PoolManager attributes fees to each curator exactly, even on identical ranges | [`src/libraries/SleeveLogic.sol:30-65`](src/libraries/SleeveLogic.sol#L30-L65) |
 | Dynamic LP fee | Curators vote, and at settlement the fee moves to the weight-weighted median | [`src/modules/EpochModule.sol:59`](src/modules/EpochModule.sol#L59) |
 | `beforeSwap` / `afterSwap` | A per-block price tape (TWAP and realised volatility, which strategies read), epoch nudges and an out-of-range sentinel | [`src/DarwinHook.sol:117-141`](src/DarwinHook.sol#L117-L141) |
@@ -185,7 +197,7 @@ Every integration below is a real code path with tests and testnet transactions.
 | Integration | 152 | The real hook on a real PoolManager: deposits, withdrawals, epochs end to end, probation and promotion, fees and clawback, the Reactive receiver |
 | Invariant | 13 invariants + the tiny-withdrawal fuzz | Claim solvency, position mirror, share conservation, weights, no free lunch, withdraw fairness, rebalance loss, exclusivity, epoch order, probation dust, registry, custody, and that flows never move a score. CI runs 512 × 100. |
 | Fork | 9 | Against the live Unichain Sepolia deployment and the live Chainlink feeds |
-| Gas | 3 | Swap overhead, and a full pool's epoch inside one 3M-gas Reactive callback |
+| Gas | 10 | Swap overhead, a full pool's epoch inside one 3M-gas Reactive callback, and claims-only settlement against two ERC-20 baselines |
 | Replay | 5 | 30 days of real ETH prices through the real hook ([below](#research-a-30-day-replay-on-real-prices)) |
 | Agents (TypeScript) | 51 | EIP-712 signing, the range policy, flow-bot pricing |
 | Frontend (TypeScript) | 18 | Math mirrors, event derivation, error decoding. There is also a Playwright sweep of every screen and a wallet E2E against the hosted app. |
@@ -200,6 +212,18 @@ withdrawals and deposits against live positions with accrued fees.
 
 - Swap overhead against a hookless pool with identical liquidity: +16.9k gas (same block), +25.2k (new block).
 - A full pool's epoch (settle and reallocate) fits one 3M-gas Reactive callback: 2.44M measured (`test/gas/EpochGas.t.sol`).
+- **Claims-only reallocation** against ERC-20 settlement, on the canonical v4 PoolManager
+  ([`test/gas/ClaimsVsErc20.t.sol`](test/gas/ClaimsVsErc20.t.sol)). Capital moves between curators' salted positions
+  inside one `unlock`. The liquidity changes are identical in all three columns, so the difference is settlement alone:
+
+  | Moves in one reallocation | Darwin: ERC-6909 claims | ERC-20, settled once per currency | ERC-20, settled per move (a vault per manager) |
+  |---|---|---|---|
+  | 1 | **153,691** | 175,018 (+14%) | 188,550 (+23%) |
+  | 4 | **413,952** | 435,279 (+5%) | 552,328 (+33%) |
+
+  Claims save a fixed ~21k gas per reallocation against the best ERC-20 design, and ~35k gas per move against separate
+  vaults per manager, and they move no ERC-20 at all (asserted). The test tokens are plain solmate ERC-20s; tokens with
+  costlier transfers, such as proxied stablecoins, widen the gap.
 
 **Size:** DarwinHook is 19,344 bytes, under the 24,576-byte limit. The cold path lives in `DarwinExtension`, which the
 hook's `fallback` reaches by `DELEGATECALL`.
