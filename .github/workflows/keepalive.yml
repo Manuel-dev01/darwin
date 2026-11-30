@@ -1,0 +1,66 @@
+name: Testnet keep-alive
+
+# Testnet pools have no organic traders, and Darwin's epochs are triggered by swaps. This job is the testnet market:
+# every two hours it arbitrages the pool back to Chainlink and sends a small trade, so an overdue epoch emits
+# `EpochDue` and Reactive Network settles it. It signs with a throwaway Unichain Sepolia key that holds only test
+# tokens and a little gas (secret FLOW_BOT_KEY), never the deployer key.
+
+on:
+  schedule:
+    - cron: "7 */2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tick:
+    name: Arbitrage, trade, re-nudge
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PRIVATE_KEY: ${{ secrets.FLOW_BOT_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: agents/pnpm-lock.yaml
+      - run: pnpm --dir agents install --frozen-lockfile
+
+      - name: Pool addresses
+        run: |
+          d=deployments/1301.json
+          {
+            echo "TOKEN0=$(jq -r .currency0 $d)"
+            echo "TOKEN1=$(jq -r .currency1 $d)"
+            echo "HOOK=$(jq -r .hook $d)"
+            echo "ORACLE_ADAPTER=$(jq -r .oracle $d)"
+          } >> "$GITHUB_ENV"
+
+      - name: Arbitrage to Chainlink, then a small trade
+        if: env.PRIVATE_KEY != ''
+        run: ONCE=1 NOISE_PROB=1 pnpm --dir agents flow
+
+      # Deposits and settlement also check the pool's 5-minute TWAP, and the hook re-emits an overdue epoch at most once
+      # per 15 minutes. If the first settlement attempt met a TWAP that had not caught up yet, this second trade
+      # re-emits `EpochDue` once the average has.
+      - name: Wait out the TWAP window and the re-nudge interval
+        if: env.PRIVATE_KEY != ''
+        run: sleep 960
+
+      - name: Second trade
+        if: env.PRIVATE_KEY != ''
+        run: ONCE=1 NOISE_PROB=1 pnpm --dir agents flow
+
+      - name: No key configured
+        if: env.PRIVATE_KEY == ''
+        run: echo "FLOW_BOT_KEY is not set; nothing to do."
