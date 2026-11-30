@@ -228,6 +228,14 @@ withdrawals and deposits against live positions with accrued fees.
   vaults per manager, and they move no ERC-20 at all (asserted). The test tokens are plain solmate ERC-20s; tokens with
   costlier transfers, such as proxied stablecoins, widen the gap.
 
+**Static analysis:** Slither 0.11.6 over `src/` (134 contracts, 64 detectors) reports **no high-impact findings**. All 52
+medium findings were triaged by hand and are by design:
+- 24 unused return values: tuples read in part on purpose, such as `getSlot0` and `latestRoundData`.
+- 19 uninitialised locals: accumulators, counters and flags that start at zero, each assigned on every path that reads it.
+- 8 divide-before-multiply: 7 are deliberate tick-spacing snapping (`tick / spacing * spacing`), and 1 is the TWAP
+  interpolation in `Tape.observe`, the same integer pattern as Uniswap v3's `Oracle.sol`.
+- 1 strict equality: an enum comparison (`phase == Active`), not a balance check.
+
 **Size:** DarwinHook is 19,344 bytes, under the 24,576-byte limit. The cold path lives in `DarwinExtension`, which the
 hook's `fallback` reaches by `DELEGATECALL`.
 
