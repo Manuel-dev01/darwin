@@ -1,6 +1,7 @@
 # Darwin frontend
 
-Live at **https://darwin-hook.vercel.app** (Unichain Sepolia, test tokens only).
+Live at **https://darwin-hook.vercel.app** (Unichain Sepolia, test tokens only). Every push to `main` deploys it
+(Vercel Git integration, Root Directory `frontend`; `ETHERSCAN_API_KEY` is set in the Vercel project).
 
 Next.js (App Router) + viem + three.js. Every number on screen is read from the live deployment on Unichain Sepolia, except the
 replay, which is the recorded output of `test/sim/Replay.t.sol`.
@@ -35,6 +36,7 @@ cp .env.example .env.local   # optional: ETHERSCAN_API_KEY for full event histor
 pnpm dev                     # http://localhost:3000
 pnpm test                    # unit tests (math, event derivation, error decoding)
 pnpm typecheck && pnpm build
+BASE_URL=https://darwin-hook.vercel.app node e2e/sweep.mjs   # browser sweep: every route, desktop + mobile
 ```
 
 Regenerate the replay data (from `repo/`):
