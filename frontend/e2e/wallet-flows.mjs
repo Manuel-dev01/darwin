@@ -40,7 +40,7 @@ const MEAN_REVERT = "0x0ad6"; // prefix of the reference strategy offered as a q
 
 const chain = defineChain({ id: 1301, name: "Unichain Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [RPC] } } });
 const account = privateKeyToAccount(KEY);
-const transport = http(RPC, { retryCount: 8, retryDelay: 1500 });
+const transport = http(RPC, { retryCount: 6, retryDelay: 400 });
 const pub = createPublicClient({ chain, transport });
 const wallet = createWalletClient({ chain, account, transport });
 const abi = parseAbi([
