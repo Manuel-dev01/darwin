@@ -5,7 +5,7 @@ import type * as THREE from "three";
 /** One tower per curator sleeve. Index 4 is the probation sleeve (dashed wireframe on a dust slab). */
 export const TOWERS = ["VolBand", "Mean Revert", "Passive Benchmark", "Momentum Skew", "Signed Range Agent"] as const;
 
-export type LiveTower = { label: string; height: number; x: number; hidden?: boolean };
+export type LiveTower = { label: string; height: number; x: number; hidden?: boolean; probation?: boolean };
 
 type Scene = {
   x: number[];
@@ -265,9 +265,16 @@ function mount(
       const h = cur.h[j] + (j < 4 ? Math.sin(t * 1.3 + j) * 0.03 : 0);
       o.g.position.set(cur.x[j], h / 2, cur.z[j]);
       o.g.scale.y = Math.max(0.01, h);
+      // once the agent has been promoted it is a live sleeve like the others: solid, no dust slab
+      const liveAgent = proof && !!lv?.[4] && !lv[4]!.hidden && !lv[4]!.probation;
       const gone = proof && lv?.[j]?.hidden;
       const op = gone ? 0 : j === 4 ? cur.pv : 1;
-      o.mesh.material.opacity = j === 4 ? 0.06 * op : 1;
+      o.mesh.material.opacity = j === 4 ? (liveAgent ? op : 0.06 * op) : 1;
+      if (j === 4) {
+        const dm = o.edge.material as THREE.LineDashedMaterial;
+        dm.dashSize = liveAgent ? 100 : 0.12;
+        dm.gapSize = liveAgent ? 0 : 0.08;
+      }
       (o.edge.material as THREE.LineBasicMaterial).opacity = op;
       o.g.visible = op > 0.01;
       const text = proof && lv?.[j] && !lv[j]!.hidden ? lv[j]!.label : TOWERS[j];
@@ -290,8 +297,9 @@ function mount(
       o.lab.style.transform = `translate(${o.sx.toFixed(1)}px,${o.sy.toFixed(1)}px) translate(-50%,-100%)`;
     });
     dust.position.set(cur.x[4], 0.07, cur.z[4]);
-    dust.material.opacity = cur.pv;
-    dust.visible = cur.pv > 0.01;
+    const agentLive = proof && !!lv?.[4] && !lv[4]!.hidden && !lv[4]!.probation;
+    dust.material.opacity = agentLive ? 0 : cur.pv;
+    dust.visible = !agentLive && cur.pv > 0.01;
     planes.forEach((m, j) => {
       m.position.set(cur.x[j], 2.5, cur.z[j]);
       m.material.opacity = 0.28 * cur.bench;

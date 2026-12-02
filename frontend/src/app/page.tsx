@@ -86,7 +86,7 @@ function liveTowers(p: Snapshot | undefined): (LiveTower | null)[] | null {
     out[j] = { label: `${s!.info.name} · ${pct(s!.weight, 1)}`, height: Math.min(6.5, 0.8 + s!.weight * 12), x: xs[rank] };
   });
   const prob = found[4];
-  if (prob?.status === "Probation") out[4] = { label: `${prob.info.name} · probation`, height: 1.2, x: xs[Math.min(4, live.length)] };
+  if (prob?.status === "Probation") out[4] = { label: `${prob.info.name} · probation`, height: 1.2, x: xs[Math.min(4, live.length)], probation: true };
   return out.map((t) => t ?? { hidden: true, label: "", height: 0.01, x: 0 });
 }
 
