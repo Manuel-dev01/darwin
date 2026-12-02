@@ -1,13 +1,14 @@
 name: Testnet keep-alive
 
 # Testnet pools have no organic traders, and Darwin's epochs are triggered by swaps. This job is the testnet market:
-# every two hours it arbitrages the pool back to Chainlink and sends a small trade, so an overdue epoch emits
-# `EpochDue` and Reactive Network settles it. It signs with a throwaway Unichain Sepolia key that holds only test
+# every hour it arbitrages the pool back to Chainlink and sends a small trade, so an overdue epoch emits `EpochDue` and
+# Reactive Network settles it. GitHub may delay or drop scheduled runs under load; an hourly schedule keeps the gaps
+# short, and a settlement attempt that meets the price gate is simply re-nudged by the next run. It signs with a throwaway Unichain Sepolia key that holds only test
 # tokens and a little gas (secret FLOW_BOT_KEY), never the deployer key.
 
 on:
   schedule:
-    - cron: "7 */2 * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -19,9 +20,9 @@ permissions:
 
 jobs:
   tick:
-    name: Arbitrage, trade, re-nudge
+    name: Arbitrage and trade
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     env:
       PRIVATE_KEY: ${{ secrets.FLOW_BOT_KEY }}
     steps:
@@ -48,18 +49,8 @@ jobs:
 
       - name: Arbitrage to Chainlink, then a small trade
         if: env.PRIVATE_KEY != ''
-        run: ONCE=1 NOISE_PROB=1 pnpm --dir agents flow
-
-      # Deposits and settlement also check the pool's 5-minute TWAP, and the hook re-emits an overdue epoch at most once
-      # per 15 minutes. If the first settlement attempt met a TWAP that had not caught up yet, this second trade
-      # re-emits `EpochDue` once the average has.
-      - name: Wait out the TWAP window and the re-nudge interval
-        if: env.PRIVATE_KEY != ''
-        run: sleep 960
-
-      - name: Second trade
-        if: env.PRIVATE_KEY != ''
-        run: ONCE=1 NOISE_PROB=1 pnpm --dir agents flow
+        # one retry after a pause: the public RPC sometimes rate-limits or lags for a moment
+        run: ONCE=1 NOISE_PROB=1 pnpm --dir agents flow || (sleep 60 && ONCE=1 NOISE_PROB=1 pnpm --dir agents flow)
 
       - name: No key configured
         if: env.PRIVATE_KEY == ''
