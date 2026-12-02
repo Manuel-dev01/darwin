@@ -9,6 +9,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "start": "tsx src/flow-bot.ts",
     "flow": "tsx src/flow-bot.ts",
     "curator": "tsx src/curator-bot.ts",
     "test": "vitest run",
@@ -22,5 +23,6 @@
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.0"
-  }
+  },
+  "packageManager": "pnpm@11.1.2"
 }

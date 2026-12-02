@@ -1,15 +1,12 @@
 name: Testnet keep-alive
 
-# Testnet pools have no organic traders, and Darwin's epochs are triggered by swaps. This job is the testnet market:
-# every hour it arbitrages the pool back to Chainlink and sends a small trade, so an overdue epoch emits `EpochDue` and
-# Reactive Network settles it. GitHub may delay or drop scheduled runs under load; an hourly schedule keeps the gaps
-# short, and a settlement attempt that meets the price gate is simply re-nudged by the next run. It signs with a
-# throwaway Unichain Sepolia key that holds only test tokens and a little gas (secret FLOW_BOT_KEY), never the
-# deployer key.
+# Testnet pools have no organic traders, and Darwin's epochs are triggered by swaps. The testnet market runs as an
+# always-on worker (the flow bot in agents/, deployed on Railway: one tick every two hours). This workflow is the manual
+# fallback: one tick on demand (Actions -> Testnet keep-alive -> Run workflow). It signs with a throwaway Unichain
+# Sepolia key that holds only test tokens and a little gas (secret FLOW_BOT_KEY), never the deployer key. GitHub's
+# scheduler dropped nearly every scheduled run, so there is no schedule here.
 
 on:
-  schedule:
-    - cron: "23 * * * *"
   workflow_dispatch:
 
 concurrency:
