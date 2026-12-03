@@ -131,7 +131,7 @@ The live pool's curators are:
 The pool trades freely mintable test tokens (dWETH/dUSDC) at the live Chainlink price. Trading flow comes from our flow
 bot, because testnet pools have none.
 
-**Every epoch of this deployment so far (nine by 2026-11-30) was settled by Reactive, with zero ERC-20 transfers.**
+**Every epoch of this deployment so far (69 by 2026-12-03) was settled by Reactive, with zero ERC-20 transfers.**
 Each settlement is three callbacks: settle, then two reallocation batches. The first four:
 
 | Epoch | Trigger: a swap emits `EpochDue` | Settle callback | Reallocation callbacks | Gas, all callbacks |
@@ -202,7 +202,7 @@ Every integration below is a real code path with tests and testnet transactions.
 | Fork | 9 | Against the live Unichain Sepolia deployment and the live Chainlink feeds |
 | Gas | 10 | Swap overhead, a full pool's epoch inside one 3M-gas Reactive callback, and claims-only settlement against two ERC-20 baselines |
 | Replay | 5 | 30 days of real ETH prices through the real hook ([below](#research-a-30-day-replay-on-real-prices)) |
-| Agents (TypeScript) | 51 | EIP-712 signing, the range policy, flow-bot pricing |
+| Agents (TypeScript) | 52 | EIP-712 signing, the range policy, flow-bot pricing |
 | Frontend (TypeScript) | 18 | Math mirrors, event derivation, error decoding. There is also a Playwright sweep of every screen and a wallet E2E against the hosted app. |
 
 There are 39 fuzz tests. They include the Bunni-class case in `test/invariant/TinyWithdraw.t.sol`: 10,000 dust
@@ -274,12 +274,20 @@ deployments/1301.json       every deployed address
 
 ## Build, test and run
 
-**Contracts** (Foundry, solc 0.8.30, Cancun):
+**Prerequisites:** [Foundry](https://getfoundry.sh), Node.js 22 or later, and pnpm (`corepack enable` picks up the
+pinned version). The commands are bash. On Windows, use Git Bash or WSL, and clone into a short path such as `C:\src`:
+the Uniswap dependencies nest submodules four levels deep, and under a long folder path git hits the Windows
+path-length limit. If a few deeply nested submodules still fail to clone, the build does not need them: they are the
+dependencies' own test libraries.
+
+**Contracts** (Foundry, solc 0.8.30, Cancun). The first build compiles the hook through via-IR and takes a while,
+roughly 6 minutes on CI and longer on a laptop. Later builds are cached.
 
 ```bash
 git clone --recursive https://github.com/Manuel-dev01/darwin && cd darwin
 forge build --sizes
-forge test                                        # unit, integration, invariants
+forge test                                        # unit, integration, invariants (~20 min, mostly invariants)
+forge test --no-match-contract Invariant          # everything but the invariants, under 2 min
 forge test --match-path "test/invariant/*"        # invariants only
 forge test --match-path "test/fork/*" --fork-url https://sepolia.unichain.org
 REPLAY=true FOUNDRY_PROFILE=sim forge test --match-path test/sim/Replay.t.sol -vv
@@ -297,13 +305,23 @@ pnpm --dir frontend dev          # http://localhost:3000
 pnpm --dir frontend test
 ```
 
-**Agents** ([agents/README.md](agents/README.md)):
+**Agents** ([agents/README.md](agents/README.md)). The live deployment's flow bot and curator agent already run on a
+hosted worker, so you don't need to start them. To watch one tick against the live pool without a key or a
+transaction:
 
 ```bash
 pnpm --dir agents install
+pnpm --dir agents test
+export DRY_RUN=1 ONCE=1 \
+  TOKEN0=0x33B55Bb3d77107391c13A79d1E3BC3042fD9040d TOKEN1=0xe438F4aB38CE2EB9cf17E449e7D6812D63736397 \
+  HOOK=0x9797C655b26F5Fe344F7119342bcABb6B89c38C0 ORACLE_ADAPTER=0x86453aC89b5ad066de37152Aa25A020693CE48eb \
+  STRATEGY=0xfEec9f8c88AddC09262996ae64aeB3E4307d2708
 pnpm --dir agents flow           # testnet trading flow: arbitrage to Chainlink plus noise
 pnpm --dir agents curator        # the EIP-712 curator agent for SignedRangeStrategy
 ```
+
+Each prints one JSON line with what it read and what it would send. Running them for real needs a funded testnet key
+in `agents/.env` (see `agents/.env.example`).
 
 **Deploy** to testnet with `script/DeployDarwin.s.sol`, then `DeployReceiver` and `DeployReactive`. Each script's header
 lists the environment it reads.
