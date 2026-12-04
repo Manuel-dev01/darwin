@@ -26,8 +26,9 @@ export function useEvents() {
       if (!r.ok || !j) throw new Error(j?.error ?? `history service returned HTTP ${r.status}`);
       return j;
     },
-    refetchInterval: 30_000,
-    staleTime: 15_000,
+    // history changes once per 30-minute epoch; the route is CDN-cached for 2 minutes, so polling faster only costs CPU
+    refetchInterval: 120_000,
+    staleTime: 60_000,
   });
 }
 

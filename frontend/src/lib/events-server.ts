@@ -88,7 +88,7 @@ let inflight: Promise<EventsPayload> | null = null;
 
 /** One build at a time per instance: concurrent requests share it instead of each re-running the scan. */
 export function loadEvents(): Promise<EventsPayload> {
-  if (cache && Date.now() - cache.at < 20_000) return Promise.resolve(cache.payload);
+  if (cache && Date.now() - cache.at < 120_000) return Promise.resolve(cache.payload);
   inflight ??= build().finally(() => (inflight = null));
   return inflight;
 }
